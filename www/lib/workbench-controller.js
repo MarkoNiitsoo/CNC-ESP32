@@ -308,6 +308,18 @@ export function installWorkbench(options = {}) {
 
   installDrawerSwipe(leftDrawer, 'left');
   installDrawerSwipe(rightDrawer, 'right');
+  const canvasToolsBtn = byId('toggle-canvas-tools');
+  const canvasToolsExtra = byId('canvas-toolbar-extra');
+  canvasToolsBtn?.addEventListener('click', () => {
+    if (!canvasToolsExtra) return;
+    const nextHidden = !canvasToolsExtra.hidden;
+    canvasToolsExtra.hidden = nextHidden;
+    canvasToolsBtn.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+    canvasToolsBtn.classList.toggle('active', !nextHidden);
+    if (nextHidden && byId('canvas-layers') && !byId('canvas-layers').hidden) {
+      dispatch({ type: 'toggle-bottom' });
+    }
+  });
   byId('toggle-layers')?.addEventListener('click', () => dispatch({ type: 'toggle-bottom' }));
   byId('canvas-mode')?.addEventListener('click', () => dispatch({
     type: 'set-interaction',

@@ -997,7 +997,6 @@ body.workbench-page {
 }
 
 .workbench-page .status-header,
-.workbench-page > .bottom-nav,
 .preview-app > .file-toolbar {
   display: none;
 }
@@ -1568,4 +1567,34 @@ body.workbench-page {
     padding: 6px 10px;
     gap: 6px;
   }
+}
+
+.workbench-page .canvas-toolbar {
+  inset: auto auto calc(64px + env(safe-area-inset-bottom)) 10px;
+  width: auto;
+  max-width: calc(100% - 20px);
+  min-height: 0;
+  padding: 4px 6px;
+  border: 1px solid rgba(159, 177, 191, 0.24);
+  border-radius: 12px;
+  transform: none;
+}
+
+.workbench-page .canvas-toolbar-main {
+  align-items: center;
+}
+
+.canvas-toolbar-extra {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.canvas-toolbar-extra[hidden] {
+  display: none;
+}
+
+.canvas-tools-toggle.active {
+  border-color: color-mix(in srgb, var(--cnc-accent) 78%, white 10%);
+  background: color-mix(in srgb, var(--cnc-accent) 42%, transparent);
 }

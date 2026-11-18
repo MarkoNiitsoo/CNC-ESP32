@@ -398,6 +398,62 @@
 
   let lastSyncedSelectedGcodePath;
 
+  const NAV_PAGES = [
+    { id: 'files', label: 'Files', href: (isIndex) => (isIndex ? '#files' : '/#files'), navTarget: 'files', icon: 'files' },
+    { id: 'workbench', label: 'Workbench', href: () => workbenchNavHref(), navTarget: 'job', icon: 'placement' },
+    { id: 'settings', label: 'Settings', href: (isIndex) => (isIndex ? '#settings' : '/#settings'), navTarget: 'settings', icon: 'settings' },
+  ];
+
+  function workbenchNavHref() {
+    let gcodePath = String(STATE.job?.selectedGcodePath || STATE.job?.gcodePath || '');
+    if (!gcodePath) {
+      try {
+        const current = JSON.parse(localStorage.getItem('lowrider.currentJob') || 'null');
+        gcodePath = String(current?.gcodePath || '');
+      } catch (err) {
+        gcodePath = '';
+      }
+    }
+    return gcodePath ? `/preview.html?path=${encodeURIComponent(gcodePath)}` : '/#job';
+  }
+
+  function activeNavId() {
+    const pathname = window.location.pathname || '/';
+    if (pathname.endsWith('/preview.html') || pathname === '/preview') return 'workbench';
+    if (pathname.endsWith('/files.html') || pathname === '/files') return 'files';
+    const hash = (window.location.hash || '').slice(1);
+    if (hash === 'settings' || hash === 'logs') return 'settings';
+    if (hash === 'job') return 'workbench';
+    return 'files';
+  }
+
+  function renderUnifiedNav() {
+    let nav = document.querySelector('nav.bottom-nav');
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.className = 'bottom-nav';
+      nav.setAttribute('aria-label', 'Primary');
+      document.body.append(nav);
+    }
+    const pathname = window.location.pathname || '/';
+    const isIndex = pathname === '/' || pathname.endsWith('/index.html');
+    const currentId = activeNavId();
+    nav.textContent = '';
+    NAV_PAGES.forEach((page) => {
+      const link = document.createElement('a');
+      link.href = page.href(isIndex);
+      if (isIndex && page.id !== 'workbench') {
+        link.dataset.navTarget = page.navTarget;
+      }
+      if (page.icon) link.dataset.icon = page.icon;
+      link.textContent = page.label;
+      const isActive = page.id === currentId;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      nav.append(link);
+    });
+  }
+
   function syncSelectedJobFromSlice(data) {
     if (!data || !Object.prototype.hasOwnProperty.call(data, 'selectedGcodePath')) return;
     const nextGcodePath = String(data.selectedGcodePath || '');
@@ -3080,9 +3136,12 @@
     }
     renderOperatorLock();
     renderControllerStatus();
+    renderUnifiedNav();
     render();
     applyOrdinaryControlGuard();
     silentlyReconnectOperator().catch(() => {});
+    window.addEventListener('cnc-selected-job-changed', renderUnifiedNav);
+    window.addEventListener('hashchange', renderUnifiedNav);
   }
 
   if (document.readyState === 'loading') {

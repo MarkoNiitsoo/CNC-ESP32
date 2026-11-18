@@ -52,20 +52,6 @@
         <section id="next-action-card" class="panel next-action-card"></section>
       </section>
 
-      <section id="logs-view" class="view-section" data-view="logs">
-        <section class="panel">
-          <h2>Logs</h2>
-          <p>Recent Marlin messages and priority control events.</p>
-          <button id="refresh-logs" type="button">Refresh diagnostic log snapshot</button>
-          <p id="critical-log" class="warning" hidden></p>
-          <pre id="marlin-log" class="log">No log entries loaded.</pre>
-          <details class="diagnostics-panel">
-            <summary>Manual diagnostic snapshot</summary>
-            <pre id="diagnostic-marlin-log" class="log">No diagnostic request made.</pre>
-          </details>
-        </section>
-      </section>
-
       <section id="settings-view" class="view-section" data-view="settings">
         <section class="panel device-settings-panel">
           <div class="panel-title-row">
@@ -221,15 +207,21 @@
             </a>
           </div>
         </section>
+        <section id="logs-panel" class="panel">
+          <h2>Logs</h2>
+          <p>Recent Marlin messages and priority control events.</p>
+          <button id="refresh-logs" type="button">Refresh diagnostic log snapshot</button>
+          <p id="critical-log" class="warning" hidden></p>
+          <pre id="marlin-log" class="log">No log entries loaded.</pre>
+          <details class="diagnostics-panel">
+            <summary>Manual diagnostic snapshot</summary>
+            <pre id="diagnostic-marlin-log" class="log">No diagnostic request made.</pre>
+          </details>
+        </section>
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="Primary">
-      <a href="#files" data-nav-target="files" data-icon="files">Files</a>
-      <a href="#job" data-nav-target="job">Job</a>
-      <a href="#logs" data-nav-target="logs" data-icon="log">Logs</a>
-      <a href="#settings" data-nav-target="settings" data-icon="settings">Settings</a>
-    </nav>
+    <nav class="bottom-nav" aria-label="Primary"></nav>
 
     <script type="module" src="/skin-init.js?v=20261115-8"></script>
     <script src="/telemetry.js?v=20261115-8"></script>

@@ -376,10 +376,11 @@ async function restartDevice() {
 }
 
 function showView(name) {
-  const requested = name || (currentJob ? 'job' : 'files');
+  const scrollToLogs = name === 'logs';
+  const requested = scrollToLogs ? 'settings' : (name || (currentJob ? 'job' : 'files'));
   const viewName = requested === 'job' && !currentJob ? 'files' : requested;
   syncAppTelemetryDemand(viewName);
-  window.CncTelemetry?.setDemand('log', 'app-log-view', viewName === 'logs');
+  window.CncTelemetry?.setDemand('log', 'app-log-view', viewName === 'settings');
   document.querySelectorAll('.view-section').forEach((section) => {
     section.classList.toggle('active', section.dataset.view === viewName);
   });
@@ -389,11 +390,9 @@ function showView(name) {
   if (pageTitle) {
     pageTitle.textContent = viewName === 'job'
       ? 'Current Job'
-      : viewName === 'logs'
-        ? 'Logs'
-        : viewName === 'settings'
-          ? 'Settings'
-          : 'Files';
+      : viewName === 'settings'
+        ? 'Settings'
+        : 'Files';
   }
   if (viewName === 'settings' && !machineSettingsLoaded) {
     machineSettingsLoaded = true;
@@ -413,9 +412,14 @@ function showView(name) {
       }
     });
   }
-  if (viewName === 'logs' && !logsLoadedOnce) {
+  if (viewName === 'settings' && !logsLoadedOnce) {
     logsLoadedOnce = true;
     refreshLogs().catch((err) => applyLogs({ marlinLog: [], lastError: err.message }));
+  }
+  if (scrollToLogs) {
+    requestAnimationFrame(() => {
+      document.querySelector('#logs-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   }
 }
 

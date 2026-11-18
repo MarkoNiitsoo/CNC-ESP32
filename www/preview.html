@@ -13,14 +13,6 @@
         <span id="workbench-connection" class="workbench-chip muted">OFFLINE</span>
         <span id="workbench-active-run" class="workbench-chip" data-icon="source">ORIGINAL</span>
         <button id="open-readiness-drawer" class="workbench-chip status-trigger" type="button" data-icon="blocked">BLOCKED</button>
-        <details class="workbench-overflow">
-          <summary aria-label="More actions">More</summary>
-          <div class="overflow-menu">
-            <a href="/files">Files</a>
-            <a href="/#logs">Logs</a>
-            <a href="/#settings">Settings</a>
-          </div>
-        </details>
       </header>
 
       <header class="status-header">
@@ -104,10 +96,6 @@
           <button type="button" class="active" data-preview-tab-button="preview" data-icon="placement">Place & Rotate</button>
         </nav>
         <div id="tools-drawer-content" class="drawer-scroll"></div>
-        <nav class="drawer-link-row" aria-label="Related pages">
-          <a href="/files">Files</a>
-          <a href="/#settings">Settings</a>
-        </nav>
       </aside>
 
       <aside id="readiness-drawer" class="workbench-drawer workbench-drawer-right" aria-label="Job readiness" aria-hidden="true">
@@ -129,14 +117,17 @@
             <button type="button" class="active" data-workspace-view="2d" aria-pressed="true">2D</button>
             <button type="button" data-workspace-view="3d" aria-pressed="false">3D</button>
           </div>
-          <button type="button" data-fit-view="job" data-icon="fitJob">Fit Job</button>
-          <button type="button" data-fit-view="table" data-icon="fitTable">Fit Table</button>
-          <button type="button" data-fit-view="active" data-icon="fitWorkArea">Fit Active</button>
-          <button type="button" data-fit-view="zero" data-icon="zero">Fit Zero</button>
-          <button type="button" data-canvas-zoom="out" aria-label="Zoom out" title="Zoom out" data-icon="zoomOut">−</button>
-          <button type="button" data-canvas-zoom="in" aria-label="Zoom in" title="Zoom in" data-icon="zoomIn">+</button>
-          <button id="canvas-mode" type="button" data-icon="pan">Pan</button>
-          <button id="toggle-layers" type="button" data-icon="bounds">Layers</button>
+          <button id="toggle-canvas-tools" type="button" class="canvas-tools-toggle" aria-expanded="false" aria-controls="canvas-toolbar-extra" data-icon="menu">View</button>
+          <div id="canvas-toolbar-extra" class="canvas-toolbar-extra" hidden>
+            <button type="button" data-fit-view="job" data-icon="fitJob">Fit Job</button>
+            <button type="button" data-fit-view="table" data-icon="fitTable">Fit Table</button>
+            <button type="button" data-fit-view="active" data-icon="fitWorkArea">Fit Active</button>
+            <button type="button" data-fit-view="zero" data-icon="zero">Fit Zero</button>
+            <button type="button" data-canvas-zoom="out" aria-label="Zoom out" title="Zoom out" data-icon="zoomOut">−</button>
+            <button type="button" data-canvas-zoom="in" aria-label="Zoom in" title="Zoom in" data-icon="zoomIn">+</button>
+            <button id="canvas-mode" type="button" data-icon="pan">Pan</button>
+            <button id="toggle-layers" type="button" data-icon="bounds">Layers</button>
+          </div>
         </div>
         <div id="canvas-layers" class="canvas-layer-toggles" hidden>
           <label><input type="checkbox" data-canvas-layer="bounds" checked> Bounds</label>
@@ -420,12 +411,7 @@
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="Primary">
-      <a href="/#files">Files</a>
-      <a class="active" href="/#job">Job</a>
-      <a href="/#logs">Logs</a>
-      <a href="/#settings">Settings</a>
-    </nav>
+    <nav class="bottom-nav" aria-label="Primary"></nav>
     <script type="module" src="/skin-init.js?v=20261115-8"></script>
     <script src="/telemetry.js?v=20261115-8"></script>
     <script src="/machine-bar.js?v=20261115-8"></script>
