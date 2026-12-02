@@ -22,6 +22,7 @@ import {
 } from './lib/preview-job-metadata.js';
 import { jobPathForUpload as jobPathFor } from './lib/upload-thumbnail.js';
 import { zeroAxesVerified, zeroReferenceCounts } from './lib/zero-verification.js';
+import { hasCapability, normalizeControllerState } from './lib/controller-adapter.js';
 
 const params = new URLSearchParams(location.search);
 const filePath = params.get('path') || '';
@@ -4838,54 +4839,87 @@ async function sendCmd(cmd) {
 }
 
 async function captureM114() {
+  const ctrl = normalizeControllerState(window.CncTelemetry?.state?.controller || window.lowrider?.controller || {});
+  const isGrbl = ctrl.type === 'grbl';
+  const waitCmd = isGrbl ? 'G4 P0' : 'M400';
+  const posCmd = isGrbl ? '?' : 'M114';
+
   appendDryRunLog('Waiting for the machine to finish current motion…');
-  reportReadinessAction('Confirming motion (M400)…');
+  reportReadinessAction(`Confirming motion (${waitCmd})…`);
   try {
-    await sendCmd('M400');
+    await sendCmd(waitCmd);
   } catch (err) {
     if (err.isBusy) {
       throw err;
     }
     if (err.isTimeout || getControllerCommState() === 'unresponsive') {
-      throw new Error('Marlin did not respond to M400. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.');
+      throw new Error(`Controller did not respond to ${waitCmd}. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.`);
     }
-    throw new Error(`M400 before Cut Bounds failed: ${err.message || 'unknown error'}`);
+    throw new Error(`${waitCmd} before Cut Bounds failed: ${err.message || 'unknown error'}`);
   }
 
-  appendDryRunLog('Waiting for Marlin to report the current position. No movement has been started.');
-  reportReadinessAction('Reading current XYZ (M114)…');
+  appendDryRunLog('Waiting for controller to report the current position. No movement has been started.');
+  reportReadinessAction(`Reading current XYZ (${posCmd})…`);
   let raw1;
   try {
-    raw1 = await sendCmd('M114');
+    raw1 = await sendCmd(posCmd);
   } catch (err) {
     if (err.isBusy) {
       throw err;
     }
     if (err.isTimeout || getControllerCommState() === 'unresponsive') {
-      throw new Error('Marlin did not respond. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.');
+      throw new Error('Controller did not respond. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.');
     }
     throw err;
   }
 
   let capture = parseM114(raw1);
+  if (isGrbl && (!capture || !Number.isFinite(capture?.position?.x))) {
+    const grblMatch = String(raw1 || '').match(/<[^|>]+(?:\|[^|>]*)*\|MPos:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:\|[^|>]*)*\|WCO:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (grblMatch) {
+      capture = {
+        raw: raw1,
+        position: {
+          x: Number(grblMatch[1]) - Number(grblMatch[4]),
+          y: Number(grblMatch[2]) - Number(grblMatch[5]),
+          z: Number(grblMatch[3]) - Number(grblMatch[6]),
+        },
+        counts: null,
+      };
+    }
+  }
   const isValid = (c) => Number.isFinite(c?.position?.x) && Number.isFinite(c?.position?.y) && Number.isFinite(c?.position?.z);
   if (isValid(capture)) {
     return capture;
   }
 
-  console.warn('[Cut Bounds] 1st M114 response complete but position unparseable. Performing at most one retry...', raw1);
+  console.warn(`[Cut Bounds] 1st ${posCmd} response complete but position unparseable. Performing at most one retry...`, raw1);
   let raw2;
   try {
-    raw2 = await sendCmd('M114');
+    raw2 = await sendCmd(posCmd);
   } catch (err) {
     if (err.isBusy) throw err;
     if (err.isTimeout || getControllerCommState() === 'unresponsive') {
-      throw new Error('Marlin did not respond. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.');
+      throw new Error('Controller did not respond. Cut Bounds was not started. Machine commands are blocked until controller communication is restored.');
     }
     throw err;
   }
 
   capture = parseM114(raw2);
+  if (isGrbl && (!capture || !Number.isFinite(capture?.position?.x))) {
+    const grblMatch = String(raw2 || '').match(/<[^|>]+(?:\|[^|>]*)*\|MPos:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:\|[^|>]*)*\|WCO:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (grblMatch) {
+      capture = {
+        raw: raw2,
+        position: {
+          x: Number(grblMatch[1]) - Number(grblMatch[4]),
+          y: Number(grblMatch[2]) - Number(grblMatch[5]),
+          z: Number(grblMatch[3]) - Number(grblMatch[6]),
+        },
+        counts: null,
+      };
+    }
+  }
   if (isValid(capture)) {
     return capture;
   }

@@ -50,6 +50,11 @@
   }).catch(() => null);
   const toolChangeSettingsPromise = import('/lib/tool-change-settings.js').catch(() => null);
   const jobSafeZModulePromise = import('/lib/job-safe-z.js').catch(() => null);
+  let controllerAdapterModule = null;
+  const controllerAdapterPromise = import('/lib/controller-adapter.js').then((module) => {
+    controllerAdapterModule = module;
+    return module;
+  }).catch(() => null);
 
   const ACTIVE_STATES = new Set(['PREPARING', 'RUNNING', 'PAUSING', 'PAUSED_INTACT', 'PAUSED', 'RESUMING', 'STOPPING']);
   const BUSY_STATES = new Set(['PREPARING', 'RUNNING', 'PAUSING', 'RESUMING', 'STOPPING']);
@@ -307,6 +312,7 @@
       });
     }
     applyOrdinaryControlGuard();
+    applyControllerCapabilitiesToBar();
   }
 
   async function recoverControllerConnection() {
@@ -394,6 +400,46 @@
     }
 
     applyOrdinaryControlGuard();
+    applyControllerCapabilitiesToBar();
+  }
+
+  function applyControllerCapabilitiesToBar() {
+    if (!controllerAdapterModule) return;
+    const ctrl = controllerAdapterModule.normalizeControllerState(STATE.controller || {});
+    const isGrbl = ctrl.type === 'grbl';
+    const hasCap = (name) => controllerAdapterModule.hasCapability(ctrl, name);
+
+    const m114Btn = el('mb-m114');
+    if (m114Btn) {
+      m114Btn.textContent = isGrbl ? '? Status' : 'M114';
+    }
+    const m119Btn = el('mb-m119');
+    if (m119Btn) m119Btn.hidden = isGrbl;
+    const unlockBtn = el('mb-unlock-alarm');
+    if (unlockBtn) unlockBtn.hidden = !hasCap('alarmUnlock');
+
+    const axisHomeRow = document.querySelector('.machine-homing-axis-row');
+    if (axisHomeRow) axisHomeRow.hidden = isGrbl;
+
+    const pauseBtn = el('mb-pause');
+    if (pauseBtn && !hasCap('pause')) pauseBtn.disabled = true;
+
+    document.querySelectorAll('[data-mb-feed], [data-mb-feed-delta]').forEach((btn) => {
+      if (!hasCap('feedOverride')) btn.disabled = true;
+    });
+
+    const termSelect = el('mb-terminal-select');
+    if (termSelect && termSelect.dataset.controllerType !== ctrl.type) {
+      const prevVal = termSelect.value;
+      const presets = controllerAdapterModule.getTerminalPresets(ctrl.type);
+      termSelect.innerHTML = presets
+        .map((p) => `<option value="${p.value}">${p.label}</option>`)
+        .join('') + '<option value="custom">Custom...</option>';
+      termSelect.dataset.controllerType = ctrl.type;
+      if ([...termSelect.options].some((o) => o.value === prevVal)) {
+        termSelect.value = prevVal;
+      }
+    }
   }
 
   let lastSyncedSelectedGcodePath;
@@ -1177,7 +1223,8 @@
   }
 
   async function refreshPosition() {
-    await sendCmd('M114');
+    const isGrbl = STATE.controller?.type === 'grbl';
+    await sendCmd(isGrbl ? '?' : 'M114');
     setMessage('Position refreshed');
   }
 
@@ -2533,6 +2580,7 @@
       item.title = noActiveWorkZero ? 'Set or restore an active work zero first' : '';
     });
     applyOrdinaryControlGuard();
+    applyControllerCapabilitiesToBar();
   }
 
   function install() {
@@ -2709,6 +2757,7 @@
           <div class="machine-homing-action-row">
             <button id="mb-home-all" class="machine-danger" type="button" data-requires-live-control>Home All</button>
             <button id="mb-m119" type="button" data-requires-live-control>M119</button>
+            <button id="mb-unlock-alarm" type="button" data-requires-live-control hidden>Unlock ($X)</button>
           </div>
         </div>
         <div class="machine-drawer-card">
@@ -3014,6 +3063,7 @@
     button('mb-m114', refreshPosition);
     button('mb-capture-position', refreshPosition);
     button('mb-m119', () => sendCmd('M119'));
+    button('mb-unlock-alarm', () => sendCmd('$X'));
     button('mb-home-x', () => home('G28 X', 'This will move the CNC X axis toward its endstop. Keep your hand near the physical emergency stop.'));
     button('mb-home-y', () => home('G28 Y', 'This will move the CNC Y axis toward its endstop. Keep your hand near the physical emergency stop.'));
     button('mb-home-z', () => home('G28 Z', 'This will move the CNC toward endstops.'));
@@ -3143,6 +3193,14 @@
       STATE.controller = data;
       noteSocketSlice('controller', data);
       renderControllerStatus();
+    });
+
+    window.CncTelemetry?.subscribe('machineProfile', () => {
+      applyControllerCapabilitiesToBar();
+    });
+
+    controllerAdapterPromise.then(() => {
+      applyControllerCapabilitiesToBar();
     });
 
     window.addEventListener('cnc-telemetry-transport', (event) => {

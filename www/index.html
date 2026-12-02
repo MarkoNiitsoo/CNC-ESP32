@@ -85,6 +85,39 @@
           <p class="form-hint">Forgot your PIN? Add <code>"operator": { "pin": "123456" }</code> to <code>/esp32-cnc/config.json</code> on the SD card and reboot; the firmware saves it to persistent memory and removes it from the SD file.</p>
           <button id="settings-open-operator-panel" type="button">Manage PIN &amp; Control Session</button>
         </section>
+        <section id="controller-settings-panel" class="panel controller-settings-panel">
+          <div class="panel-title-row">
+            <div><h2>Controller Adapter</h2><p class="form-hint">Select Marlin or GRBL manually, or auto-detect over UART.</p></div>
+            <span id="controller-active-badge" class="badge">MARLIN</span>
+          </div>
+          <div class="device-settings-form">
+            <label for="controller-mode-select">Selection mode
+              <select id="controller-mode-select">
+                <option value="manual">Manual</option>
+                <option value="auto">Auto-detect</option>
+              </select>
+            </label>
+            <label for="controller-type-select">Controller firmware
+              <select id="controller-type-select">
+                <option value="marlin">Marlin (G92 / M114 / M400)</option>
+                <option value="grbl">GRBL (G10 L20 / ? / $H)</option>
+              </select>
+            </label>
+            <label for="controller-baud-select">UART baudrate
+              <select id="controller-baud-select">
+                <option value="0">Auto (Marlin 250000 / GRBL 115200)</option>
+                <option value="250000">250000 bps</option>
+                <option value="115200">115200 bps</option>
+              </select>
+            </label>
+            <div class="controller-actions-row">
+              <button id="controller-apply-btn" type="button" data-requires-live-control>Apply Controller</button>
+              <button id="controller-detect-btn" type="button" data-requires-live-control>Auto-Detect</button>
+            </div>
+          </div>
+          <p id="controller-settings-status" class="form-hint">Loading controller configuration...</p>
+          <div id="controller-capabilities-list" class="controller-capabilities-list"></div>
+        </section>
         <section class="panel hardware-info-panel">
           <div class="panel-title-row">
             <div><h2>Hardware Info</h2><p class="form-hint">Cached immediately, refreshed from Marlin M115 while idle.</p></div>

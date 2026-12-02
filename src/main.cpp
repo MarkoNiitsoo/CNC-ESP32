@@ -24,6 +24,7 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include "license_pubkey.h"
+#include "controller_adapter.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -49,6 +50,8 @@ constexpr const char *kWifiPrefsNamespace = "wifi";
 constexpr const char *kWifiPrefsSsidKey = "ssid";
 constexpr const char *kWifiPrefsPassKey = "pass";
 constexpr const char *kMachinePrefsNamespace = "machine";
+constexpr const char *kControllerPrefsNamespace = "controller";
+constexpr const char *kControllerConfigPath = "/esp32-cnc/controller.json";
 constexpr const char *kToolChangePrefsNamespace = "toolchange";
 constexpr const char *kRecoveryPrefsNamespace = "recovery";
 constexpr const char *kRecoveryPrefsActiveJobKey = "activeJob";
@@ -424,6 +427,25 @@ bool writeControllerLine(const String &command, ControllerCommandClass commandCl
 
 bool writeControllerLine(const String &command, ControllerCommandClass commandClass, bool priorityLog, String &error) {
   return writeControllerLine(command, commandClass, 0, priorityLog, error);
+}
+
+bool writeControllerRealtimeByte(uint8_t byte, ControllerCommandClass commandClass, uint32_t transactionToken, bool priorityLog, String &error) {
+  controllerCommManager.activeJobRunning = jobIsActive();
+  controllerCommManager.activeJogRunning = jogIsActive();
+  std::string stdErr;
+  if (!controllerCommManager.validateWritePermission(commandClass, transactionToken, stdErr)) {
+    error = stdErr.c_str();
+    return false;
+  }
+  String label;
+  if (byte == 0x18) {
+    label = "<SOFT_RESET>";
+  } else {
+    label = String(static_cast<char>(byte));
+  }
+  addMarlinLog("tx", priorityLog, label);
+  Serial.write(byte);
+  return true;
 }
 
 bool ensureControllerCommunicationActive(String &error) {
@@ -1000,6 +1022,8 @@ void clearPersistentJobCheckpoint();
 void resetFeedOverrideAfterJobIfNeeded();
 void updatePositionFromMarlinResponse(const String &response);
 String machineFrameJson();
+uint32_t currentControllerBaudrate();
+const char *currentControllerTypeName();
 void drainMarlinInput();
 MarlinCommandResult readMarlinResponseFor(const String &cmd, uint32_t timeoutMs, ControllerCommandClass cmdClass = ControllerCommandClass::OrdinarySync, bool promoteConnectedOnTerminal = true);
 MarlinCommandResult executeSynchronousCommand(const String &cmd, uint32_t timeoutMs, ControllerCommandClass cmdClass = ControllerCommandClass::OrdinarySync, bool promoteConnectedOnTerminal = true);
@@ -2468,6 +2492,8 @@ String currentIpAddress();
 bool wifiStaConnected();
 String healthStatusJson(bool quantizedForAuthoritativeState = false);
 String machineFrameJson();
+uint32_t currentControllerBaudrate();
+const char *currentControllerTypeName();
 
 String healthStatusJson(bool quantizedForAuthoritativeState) {
   String json = "{";
@@ -2490,7 +2516,10 @@ String healthStatusJson(bool quantizedForAuthoritativeState) {
   json += ",\"freeSketchSpace\":";
   json += String(ESP.getFreeSketchSpace());
   json += ",\"baudrate\":";
-  json += String(kMarlinBaudrate);
+  json += String(currentControllerBaudrate());
+  json += ",\"controllerType\":\"";
+  json += currentControllerTypeName();
+  json += "\"";
   json += ",\"wifiMode\":\"";
   json += activeWifiMode;
   json += "\",\"ipAddress\":\"";
@@ -2528,24 +2557,141 @@ String healthStatusJson(bool quantizedForAuthoritativeState) {
   return json;
 }
 
-struct ControllerCapabilities {
-  bool homing = true;
-  bool absoluteMachineMove = true;
-  bool positionReports = true;
-  bool pause = true;
-  bool resume = true;
-  bool stop = true;
-  bool feedOverride = true;
-  bool arcs = true;
-  bool toolChange = true;
+struct ControllerConfigState {
+  ControllerSelectionMode mode = ControllerSelectionMode::Manual;
+  ControllerType selectedType = ControllerType::Marlin;
+  ControllerType activeType = ControllerType::Marlin;
+  ControllerType detectedType = ControllerType::Auto;
+  uint32_t configuredBaudrate = 0;
+  uint32_t activeBaudrate = kMarlinBaudrate;
+  String identity = "Marlin 2.1.1";
+  ControllerMotionState motionState = ControllerMotionState::Unknown;
+  bool commandAcknowledged = false;
+  bool motionComplete = true;
+  ControllerPosition lastWco;
+  bool autoDetectInProgress = false;
+  String lastDetectResult;
 };
+ControllerConfigState controllerConfigState;
+Preferences controllerPrefs;
 
-struct ControllerAdapter {
-  const char *type = "marlin";
-  const char *identity = "Marlin 2.1.1";
-  ControllerCapabilities capabilities;
-};
-ControllerAdapter controllerAdapter;
+uint32_t currentControllerBaudrate() {
+  return controllerConfigState.activeBaudrate > 0 ? controllerConfigState.activeBaudrate : kMarlinBaudrate;
+}
+
+const char *currentControllerTypeName() {
+  return controllerTypeToCStr(controllerConfigState.activeType);
+}
+
+const IControllerAdapter &activeControllerAdapter() {
+  return getControllerAdapter(controllerConfigState.activeType);
+}
+
+ControllerCapabilities activeControllerCapabilities() {
+  const IControllerAdapter &adapter = activeControllerAdapter();
+  ControllerCapabilities caps = adapter.defaultCapabilities();
+  if (adapter.type() == ControllerType::Marlin) {
+    if (machineProfile.available) {
+      caps.arcs = machineProfile.capArcs;
+      caps.eepromSettings = machineProfile.capEeprom;
+      caps.pause = true;
+      caps.resume = true;
+    }
+  }
+  return caps;
+}
+
+uint32_t resolveControllerBaudrate(ControllerType type, uint32_t configured) {
+  if (configured == 115200 || configured == 250000) {
+    return configured;
+  }
+  return getControllerAdapter(type).defaultBaudrate();
+}
+
+void saveControllerConfig() {
+  if (controllerPrefs.begin(kControllerPrefsNamespace, false)) {
+    controllerPrefs.putString("mode", controllerSelectionModeToCStr(controllerConfigState.mode));
+    controllerPrefs.putString("type", controllerTypeToCStr(controllerConfigState.selectedType));
+    controllerPrefs.putUInt("baud", controllerConfigState.configuredBaudrate);
+    controllerPrefs.end();
+  }
+  if (sdMounted) {
+    if (!SD_MMC.exists("/esp32-cnc")) {
+      SD_MMC.mkdir("/esp32-cnc");
+    }
+    JsonDocument doc;
+    doc["mode"] = controllerSelectionModeToCStr(controllerConfigState.mode);
+    doc["type"] = controllerTypeToCStr(controllerConfigState.selectedType);
+    doc["baudrate"] = controllerConfigState.configuredBaudrate;
+    File file = SD_MMC.open(kControllerConfigPath, FILE_WRITE);
+    if (file) {
+      serializeJson(doc, file);
+      file.close();
+    }
+  }
+}
+
+void loadControllerConfig() {
+  String modeStr = "manual";
+  String typeStr = "marlin";
+  uint32_t baud = 0;
+
+  if (controllerPrefs.begin(kControllerPrefsNamespace, true)) {
+    modeStr = controllerPrefs.getString("mode", "manual");
+    typeStr = controllerPrefs.getString("type", "marlin");
+    baud = controllerPrefs.getUInt("baud", 0);
+    controllerPrefs.end();
+  }
+
+  if (sdMounted && SD_MMC.exists(kControllerConfigPath)) {
+    File file = SD_MMC.open(kControllerConfigPath, FILE_READ);
+    if (file) {
+      JsonDocument doc;
+      if (deserializeJson(doc, file) == DeserializationError::Ok) {
+        if (doc["mode"].is<const char *>()) modeStr = doc["mode"].as<const char *>();
+        if (doc["type"].is<const char *>()) typeStr = doc["type"].as<const char *>();
+        if (doc["baudrate"].is<uint32_t>()) baud = doc["baudrate"].as<uint32_t>();
+      }
+      file.close();
+    }
+  }
+
+  controllerConfigState.mode = parseControllerSelectionMode(modeStr.c_str());
+  controllerConfigState.selectedType = parseControllerType(typeStr.c_str());
+  if (controllerConfigState.selectedType == ControllerType::Auto) {
+    controllerConfigState.mode = ControllerSelectionMode::Auto;
+    controllerConfigState.activeType = ControllerType::Marlin;
+  } else {
+    controllerConfigState.activeType = controllerConfigState.selectedType;
+  }
+  controllerConfigState.configuredBaudrate = baud;
+  controllerConfigState.activeBaudrate = resolveControllerBaudrate(controllerConfigState.activeType, baud);
+  controllerConfigState.identity = activeControllerAdapter().defaultIdentity();
+}
+
+String controllerCapabilitiesJson(const ControllerCapabilities &caps) {
+  String json = "{";
+  json += "\"homing\":"; json += caps.homing ? "true" : "false";
+  json += ",\"absoluteMachineMove\":"; json += caps.absoluteMachineMove ? "true" : "false";
+  json += ",\"positionReports\":"; json += caps.positionReports ? "true" : "false";
+  json += ",\"pause\":"; json += caps.pause ? "true" : "false";
+  json += ",\"resume\":"; json += caps.resume ? "true" : "false";
+  json += ",\"stop\":"; json += caps.stop ? "true" : "false";
+  json += ",\"feedOverride\":"; json += caps.feedOverride ? "true" : "false";
+  json += ",\"arcs\":"; json += caps.arcs ? "true" : "false";
+  json += ",\"toolChange\":"; json += caps.toolChange ? "true" : "false";
+  json += ",\"realtimeStatus\":"; json += caps.realtimeStatus ? "true" : "false";
+  json += ",\"workCoordinateSystems\":"; json += caps.workCoordinateSystems ? "true" : "false";
+  json += ",\"g92Offset\":"; json += caps.g92Offset ? "true" : "false";
+  json += ",\"nativeProbe\":"; json += caps.nativeProbe ? "true" : "false";
+  json += ",\"eepromSettings\":"; json += caps.eepromSettings ? "true" : "false";
+  json += ",\"marlinMotionConfig\":"; json += caps.marlinMotionConfig ? "true" : "false";
+  json += ",\"grblSettings\":"; json += caps.grblSettings ? "true" : "false";
+  json += ",\"laserMode\":"; json += caps.laserMode ? "true" : "false";
+  json += ",\"alarmUnlock\":"; json += caps.alarmUnlock ? "true" : "false";
+  json += "}";
+  return json;
+}
 
 struct TelemetryClientState {
   bool connected = false;
@@ -2707,15 +2853,38 @@ String buildSystemSliceJsonFromBaseAndClock(const String &baseJson, const Staged
 
 String buildControllerSliceJson() {
   const bool isConnected = (controllerCommStatus.state == ControllerCommunicationState::Connected);
+  const IControllerAdapter &adapter = activeControllerAdapter();
+  const ControllerCapabilities caps = activeControllerCapabilities();
+  const String activeIdentity = machineProfile.firmwareName.length() > 0
+                                    ? machineProfile.firmwareName
+                                    : controllerConfigState.identity;
   String patchJson = "{\"type\":\"";
-  patchJson += controllerAdapter.type;
-  patchJson += "\",\"identity\":\"";
-  patchJson += jsonEscape(machineProfile.firmwareName.length() > 0 ? machineProfile.firmwareName : controllerAdapter.identity);
+  patchJson += adapter.typeName();
+  patchJson += "\",\"mode\":\"";
+  patchJson += controllerSelectionModeToCStr(controllerConfigState.mode);
+  patchJson += "\",\"selectedType\":\"";
+  patchJson += controllerTypeToCStr(controllerConfigState.selectedType);
+  patchJson += "\",\"detectedType\":\"";
+  patchJson += controllerConfigState.detectedType == ControllerType::Auto
+                   ? "unknown"
+                   : controllerTypeToCStr(controllerConfigState.detectedType);
+  patchJson += "\",\"baudrate\":";
+  patchJson += String(controllerConfigState.activeBaudrate);
+  patchJson += ",\"configuredBaudrate\":";
+  patchJson += String(controllerConfigState.configuredBaudrate);
+  patchJson += ",\"identity\":\"";
+  patchJson += jsonEscape(activeIdentity);
   patchJson += "\",\"connected\":";
   patchJson += isConnected ? "true" : "false";
   patchJson += ",\"state\":\"";
   patchJson += controllerCommunicationStateToString(controllerCommStatus.state);
-  patchJson += "\",\"communication\":{";
+  patchJson += "\",\"motionState\":\"";
+  patchJson += controllerMotionStateToCStr(controllerConfigState.motionState);
+  patchJson += "\",\"commandAcknowledged\":";
+  patchJson += controllerConfigState.commandAcknowledged ? "true" : "false";
+  patchJson += ",\"motionComplete\":";
+  patchJson += controllerConfigState.motionComplete ? "true" : "false";
+  patchJson += ",\"communication\":{";
   patchJson += "\"state\":\"" + controllerCommunicationStateToString(controllerCommStatus.state) + "\"";
   patchJson += ",\"lastSuccessfulResponseMs\":" + String(controllerCommStatus.lastSuccessfulResponseMs);
   patchJson += ",\"lastTimeoutMs\":" + String(controllerCommStatus.lastTimeoutMs);
@@ -2724,25 +2893,9 @@ String buildControllerSliceJson() {
   patchJson += "}";
   patchJson += ",\"lastError\":";
   patchJson += jobStatus.lastError.length() > 0 ? "\"" + jsonEscape(jobStatus.lastError) + "\"" : "null";
-  patchJson += ",\"capabilities\":{\"homing\":";
-  patchJson += controllerAdapter.capabilities.homing ? "true" : "false";
-  patchJson += ",\"absoluteMachineMove\":";
-  patchJson += controllerAdapter.capabilities.absoluteMachineMove ? "true" : "false";
-  patchJson += ",\"positionReports\":";
-  patchJson += controllerAdapter.capabilities.positionReports ? "true" : "false";
-  patchJson += ",\"pause\":";
-  patchJson += controllerAdapter.capabilities.pause ? "true" : "false";
-  patchJson += ",\"resume\":";
-  patchJson += controllerAdapter.capabilities.resume ? "true" : "false";
-  patchJson += ",\"stop\":";
-  patchJson += controllerAdapter.capabilities.stop ? "true" : "false";
-  patchJson += ",\"feedOverride\":";
-  patchJson += controllerAdapter.capabilities.feedOverride ? "true" : "false";
-  patchJson += ",\"arcs\":";
-  patchJson += controllerAdapter.capabilities.arcs ? "true" : "false";
-  patchJson += ",\"toolChange\":";
-  patchJson += controllerAdapter.capabilities.toolChange ? "true" : "false";
-  patchJson += "}}";
+  patchJson += ",\"capabilities\":";
+  patchJson += controllerCapabilitiesJson(caps);
+  patchJson += "}";
   return patchJson;
 }
 
@@ -2799,28 +2952,12 @@ String buildControlSliceJson() {
 
 String buildMachineProfileSliceJson() {
   String json = "{\"name\":\"LowRider3\",\"firmwareName\":\"";
-  json += jsonEscape(machineProfile.firmwareName.length() > 0 ? machineProfile.firmwareName : controllerAdapter.identity);
+  json += jsonEscape(machineProfile.firmwareName.length() > 0 ? machineProfile.firmwareName : controllerConfigState.identity);
   json += "\",\"machineType\":\"";
   json += jsonEscape(machineProfile.machineType.length() > 0 ? machineProfile.machineType : "CNC");
-  json += "\",\"capabilities\":{\"homing\":";
-  json += controllerAdapter.capabilities.homing ? "true" : "false";
-  json += ",\"absoluteMachineMove\":";
-  json += controllerAdapter.capabilities.absoluteMachineMove ? "true" : "false";
-  json += ",\"positionReports\":";
-  json += controllerAdapter.capabilities.positionReports ? "true" : "false";
-  json += ",\"pause\":";
-  json += controllerAdapter.capabilities.pause ? "true" : "false";
-  json += ",\"resume\":";
-  json += controllerAdapter.capabilities.resume ? "true" : "false";
-  json += ",\"stop\":";
-  json += controllerAdapter.capabilities.stop ? "true" : "false";
-  json += ",\"feedOverride\":";
-  json += controllerAdapter.capabilities.feedOverride ? "true" : "false";
-  json += ",\"arcs\":";
-  json += controllerAdapter.capabilities.arcs ? "true" : "false";
-  json += ",\"toolChange\":";
-  json += controllerAdapter.capabilities.toolChange ? "true" : "false";
-  json += "}}";
+  json += "\",\"capabilities\":";
+  json += controllerCapabilitiesJson(activeControllerCapabilities());
+  json += "}";
   return json;
 }
 
@@ -3996,6 +4133,10 @@ bool marlinResponseIsTerminal(const String &response) {
         line.startsWith("ALARM:") || line == "!!") {
       return true;
     }
+    if (controllerConfigState.activeType == ControllerType::Grbl &&
+        line.startsWith("<") && line.endsWith(">")) {
+      return true;
+    }
     lineStart = lineEnd + 1;
   }
   return false;
@@ -4387,7 +4528,9 @@ void processMachineDiscovery() {
 
     std::string err;
     uint32_t token = 0;
-    if (!controllerCommManager.reserveTransaction(ControllerCommandClass::OrdinarySync, "M115", true, token, err)) {
+    const ControllerCommand idCmd = activeControllerAdapter().identify();
+    const char *idCmdStr = idCmd.text.empty() ? "M115" : idCmd.text.c_str();
+    if (!controllerCommManager.reserveTransaction(ControllerCommandClass::OrdinarySync, idCmdStr, true, token, err)) {
       return;
     }
     machineDiscoveryToken = token;
@@ -4402,7 +4545,7 @@ void processMachineDiscovery() {
     drainMarlinInput();
 
     String writeErr;
-    if (!writeControllerLine("M115", ControllerCommandClass::OrdinarySync, token, false, writeErr)) {
+    if (!writeControllerLine(idCmdStr, ControllerCommandClass::OrdinarySync, token, false, writeErr)) {
       controllerCommManager.onPreWriteFailure(token);
       stageTelemetryUpdates();
       machineDiscoveryToken = 0;
@@ -4417,7 +4560,26 @@ void processMachineDiscovery() {
   while (Serial.available() > 0) machineDiscoveryResponse += static_cast<char>(Serial.read());
   if (marlinResponseIsTerminal(machineDiscoveryResponse)) {
     addMarlinLog("rx", false, machineDiscoveryResponse);
-    parseMachineProfile(machineDiscoveryResponse);
+    if (controllerConfigState.activeType == ControllerType::Grbl) {
+      machineProfile.available = true;
+      machineProfile.firmwareName = "Grbl 1.1";
+      machineProfile.machineType = "GRBL";
+      machineProfile.capRealtimeReporting = true;
+      machineProfile.capArcs = true;
+      machineProfile.capEeprom = true;
+      machineProfile.refreshedAtMs = millis();
+      int verIdx = machineDiscoveryResponse.indexOf("[VER:");
+      if (verIdx >= 0) {
+        int endIdx = machineDiscoveryResponse.indexOf(']', verIdx);
+        if (endIdx > verIdx + 5) {
+          machineProfile.firmwareName = "Grbl " + machineDiscoveryResponse.substring(verIdx + 5, endIdx);
+        }
+      }
+      controllerConfigState.identity = machineProfile.firmwareName;
+      controllerConfigState.detectedType = ControllerType::Grbl;
+    } else {
+      parseMachineProfile(machineDiscoveryResponse);
+    }
     machineProfile.refreshing = false;
     // The M115 answer lives only in the RAM log ring otherwise; persist what
     // Marlin actually said so an unparseable profile is diagnosable from SD.
@@ -4908,6 +5070,14 @@ void resetJobSubstates(JobSubstateResetScope scope) {
   jobStatus.toolChangePhase = "NONE";
 }
 
+void startGrblStopPrioritySequence() {
+  String writeErr;
+  writeControllerRealtimeByte(0x18, ControllerCommandClass::SafetyStop, 0, true, writeErr);
+  queuePriorityCommands("M5");
+  drainMarlinInput();
+  startNextPriorityCommand();
+}
+
 void startImmediateStopPrioritySequence() {
   // Stop owns the UART immediately: discard any buffered response and replace lower-priority
   // controls (including M220 or a boundary-pause M400) before writing M410 here.
@@ -5216,6 +5386,42 @@ bool parseM92Steps(const String &response, float &x, float &y, float &z) {
 }
 
 void updatePositionFromMarlinResponse(const String &response) {
+  if (controllerConfigState.activeType == ControllerType::Grbl) {
+    ControllerStatusReport report;
+    if (activeControllerAdapter().parseStatus(response.c_str(), report, &controllerConfigState.lastWco)) {
+      if (report.position.hasWco) {
+        controllerConfigState.lastWco = report.position;
+      }
+      controllerConfigState.motionState = report.motionState;
+      controllerConfigState.commandAcknowledged = report.commandAcknowledged;
+      controllerConfigState.motionComplete = report.motionComplete;
+      if (report.position.valid && report.position.hasWork) {
+        syncMotionTimingPosition(report.position.workX, report.position.workY, report.position.workZ);
+        marlinPosition.valid = true;
+        marlinPosition.x = report.position.workX;
+        marlinPosition.y = report.position.workY;
+        marlinPosition.z = report.position.workZ;
+        if (report.position.hasMachine) {
+          machineFrame.machineValid = true;
+          machineFrame.machineX = report.position.machineX;
+          machineFrame.machineY = report.position.machineY;
+          machineFrame.machineZ = report.position.machineZ;
+        }
+        if (report.position.hasWco) {
+          machineFrame.workZeroValid = true;
+          machineFrame.workZeroMachineX = report.position.wcoX;
+          machineFrame.workZeroMachineY = report.position.wcoY;
+          machineFrame.workZeroMachineZ = report.position.wcoZ;
+        }
+        machineFrame.updatedAtMs = millis();
+        ++machineFrame.revision;
+        touchPositionStatus();
+      }
+      stageTelemetryUpdates();
+      return;
+    }
+  }
+
   float x = 0;
   float y = 0;
   float z = 0;
@@ -7081,7 +7287,10 @@ void handleHealth() {
   json += ",\"freeSketchSpace\":";
   json += String(ESP.getFreeSketchSpace());
   json += ",\"baudrate\":";
-  json += String(kMarlinBaudrate);
+  json += String(currentControllerBaudrate());
+  json += ",\"controllerType\":\"";
+  json += currentControllerTypeName();
+  json += "\"";
   json += ",\"wifiMode\":\"";
   json += activeWifiMode;
   json += "\",\"ipAddress\":\"";
@@ -7303,6 +7512,170 @@ void handleToolChangeSettingsPut() {
 
 void handleMachineInfo() {
   server.send(200, "application/json", machineProfileJson());
+}
+
+String controllerConfigJson() {
+  const IControllerAdapter &adapter = activeControllerAdapter();
+  const ControllerCapabilities caps = activeControllerCapabilities();
+  const String activeIdentity = machineProfile.firmwareName.length() > 0
+                                    ? machineProfile.firmwareName
+                                    : controllerConfigState.identity;
+  String json = "{\"ok\":true,\"mode\":\"";
+  json += controllerSelectionModeToCStr(controllerConfigState.mode);
+  json += "\",\"selectedType\":\"";
+  json += controllerTypeToCStr(controllerConfigState.selectedType);
+  json += "\",\"activeType\":\"";
+  json += adapter.typeName();
+  json += "\",\"type\":\"";
+  json += adapter.typeName();
+  json += "\",\"detectedType\":\"";
+  json += controllerConfigState.detectedType == ControllerType::Auto
+              ? "unknown"
+              : controllerTypeToCStr(controllerConfigState.detectedType);
+  json += "\",\"identity\":\"";
+  json += jsonEscape(activeIdentity);
+  json += "\",\"baudrate\":";
+  json += String(controllerConfigState.activeBaudrate);
+  json += ",\"configuredBaudrate\":";
+  json += String(controllerConfigState.configuredBaudrate);
+  json += ",\"motionState\":\"";
+  json += controllerMotionStateToCStr(controllerConfigState.motionState);
+  json += "\",\"commandAcknowledged\":";
+  json += controllerConfigState.commandAcknowledged ? "true" : "false";
+  json += ",\"motionComplete\":";
+  json += controllerConfigState.motionComplete ? "true" : "false";
+  json += ",\"capabilities\":";
+  json += controllerCapabilitiesJson(caps);
+  json += ",\"supportedControllers\":[\"marlin\",\"grbl\"]";
+  json += "}";
+  return json;
+}
+
+bool probeControllerBaud(uint32_t baud, ControllerType expected, String &outResponse) {
+  Serial.updateBaudRate(baud);
+  delay(20);
+  drainMarlinInput();
+  if (expected == ControllerType::Grbl) {
+    Serial.write('?');
+    delay(40);
+    String qResp;
+    while (Serial.available() > 0) qResp += static_cast<char>(Serial.read());
+    if (detectControllerTypeFromResponse(qResp.c_str()) == ControllerType::Grbl) {
+      outResponse = qResp;
+      return true;
+    }
+    const char *idLine = "$I\n";
+    Serial.write(reinterpret_cast<const uint8_t *>(idLine), 3);
+  } else {
+    const char *idLine = "M115\n";
+    Serial.write(reinterpret_cast<const uint8_t *>(idLine), 5);
+  }
+  const uint32_t start = millis();
+  String resp;
+  while (millis() - start < 900) {
+    while (Serial.available() > 0) {
+      resp += static_cast<char>(Serial.read());
+    }
+    if (detectControllerTypeFromResponse(resp.c_str()) == expected) {
+      outResponse = resp;
+      return true;
+    }
+    delay(5);
+  }
+  return false;
+}
+
+ControllerType performControllerAutoDetect(uint32_t &detectedBaud) {
+  controllerConfigState.autoDetectInProgress = true;
+  const uint32_t origBaud = controllerConfigState.activeBaudrate;
+  String resp;
+  ControllerType found = ControllerType::Auto;
+  if (probeControllerBaud(115200, ControllerType::Grbl, resp)) {
+    found = ControllerType::Grbl;
+    detectedBaud = 115200;
+  } else if (probeControllerBaud(250000, ControllerType::Marlin, resp)) {
+    found = ControllerType::Marlin;
+    detectedBaud = 250000;
+  } else {
+    Serial.updateBaudRate(origBaud);
+    detectedBaud = origBaud;
+  }
+  controllerConfigState.autoDetectInProgress = false;
+  controllerConfigState.detectedType = found;
+  return found;
+}
+
+void handleControllerGet() {
+  server.send(200, "application/json", controllerConfigJson());
+}
+
+void handleControllerPost() {
+  if (machineDiscoveryState != MachineDiscoveryState::Idle || machineDiscoveryTransportBusy()) {
+    sendJsonError(409, "controller configuration requires idle transport");
+    return;
+  }
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON body");
+    return;
+  }
+  if (doc["mode"].is<const char *>()) {
+    controllerConfigState.mode = parseControllerSelectionMode(doc["mode"].as<const char *>());
+  }
+  if (doc["type"].is<const char *>()) {
+    controllerConfigState.selectedType = parseControllerType(doc["type"].as<const char *>());
+    if (controllerConfigState.selectedType == ControllerType::Auto) {
+      controllerConfigState.mode = ControllerSelectionMode::Auto;
+    }
+  }
+  if (doc["baudrate"].is<uint32_t>()) {
+    const uint32_t reqBaud = doc["baudrate"].as<uint32_t>();
+    if (reqBaud != 0 && reqBaud != 115200 && reqBaud != 250000) {
+      sendJsonError(400, "baudrate must be 0 (auto), 115200, or 250000");
+      return;
+    }
+    controllerConfigState.configuredBaudrate = reqBaud;
+  }
+  if (controllerConfigState.selectedType != ControllerType::Auto) {
+    controllerConfigState.activeType = controllerConfigState.selectedType;
+  }
+  const uint32_t nextBaud = resolveControllerBaudrate(
+      controllerConfigState.activeType, controllerConfigState.configuredBaudrate);
+  if (nextBaud != controllerConfigState.activeBaudrate) {
+    controllerConfigState.activeBaudrate = nextBaud;
+    Serial.updateBaudRate(nextBaud);
+  }
+  controllerConfigState.identity = activeControllerAdapter().defaultIdentity();
+  machineProfile.available = false;
+  machineProfile.firmwareName = "";
+  machineDiscoveryPending = true;
+  saveControllerConfig();
+  stageTelemetryUpdates();
+  server.send(200, "application/json", controllerConfigJson());
+}
+
+void handleControllerDetect() {
+  if (machineDiscoveryState != MachineDiscoveryState::Idle || machineDiscoveryTransportBusy()) {
+    sendJsonError(409, "controller detection requires idle transport");
+    return;
+  }
+  uint32_t detectedBaud = controllerConfigState.activeBaudrate;
+  const ControllerType detected = performControllerAutoDetect(detectedBaud);
+  if (detected != ControllerType::Auto) {
+    controllerConfigState.activeType = detected;
+    controllerConfigState.activeBaudrate = resolveControllerBaudrate(
+        detected, controllerConfigState.configuredBaudrate);
+    Serial.updateBaudRate(controllerConfigState.activeBaudrate);
+    controllerConfigState.identity = activeControllerAdapter().defaultIdentity();
+    machineDiscoveryPending = true;
+    saveControllerConfig();
+  }
+  stageTelemetryUpdates();
+  server.send(200, "application/json", controllerConfigJson());
 }
 
 void handleMachineRefresh() {
@@ -8631,7 +9004,44 @@ void handleCommand() {
     return;
   }
 
-  const uint32_t timeoutMs = (upper == "M115" ? 12000 : (upper == "M503" ? 5000 : kMarlinTimeoutMs));
+  if (controllerConfigState.activeType == ControllerType::Grbl &&
+      (cmd == "?" || cmd == "!" || cmd == "~")) {
+    const uint8_t rtByte = static_cast<uint8_t>(cmd[0]);
+    String writeErr;
+    if (!writeControllerRealtimeByte(rtByte, ControllerCommandClass::OrdinarySync, 0, false, writeErr)) {
+      sendJsonError(503, writeErr);
+      return;
+    }
+    String rtResp;
+    if (rtByte == '?') {
+      const uint32_t start = millis();
+      while (millis() - start < 250) {
+        while (Serial.available() > 0) {
+          rtResp += static_cast<char>(Serial.read());
+        }
+        if (rtResp.indexOf('>') >= 0) break;
+        delay(1);
+      }
+      if (rtResp.length() > 0) {
+        addMarlinLog("rx", false, rtResp);
+        updatePositionFromMarlinResponse(rtResp);
+      }
+    } else if (rtByte == '!') {
+      controllerConfigState.motionState = ControllerMotionState::Hold;
+      controllerConfigState.motionComplete = false;
+      stageTelemetryUpdates();
+    } else if (rtByte == '~') {
+      controllerConfigState.motionState = ControllerMotionState::AcknowledgedMoving;
+      stageTelemetryUpdates();
+    }
+    String json = "{\"ok\":true,\"response\":\"";
+    json += jsonEscape(rtResp);
+    json += "\"}";
+    server.send(200, "application/json", json);
+    return;
+  }
+
+  const uint32_t timeoutMs = (upper == "M115" ? 12000 : (upper == "M503" || upper == "$$" ? 5000 : kMarlinTimeoutMs));
   const MarlinCommandResult result = executeSynchronousCommand(cmd, timeoutMs, ControllerCommandClass::OrdinarySync, true);
 
   if (result.timeout) {
@@ -9901,14 +10311,26 @@ MachineOperationResult performJobPause() {
   }
 
   String message;
-  if (machineProfile.capRealtimeReporting) {
+  const bool isGrbl = (controllerConfigState.activeType == ControllerType::Grbl);
+  if (isGrbl || machineProfile.capRealtimeReporting) {
     String writeErr;
-    if (!writeControllerLine("P000", ControllerCommandClass::ManagedJobStream, true, writeErr)) {
-      const String error = "P000 realtime pause rejected: " +
+    const bool sent = isGrbl
+                          ? writeControllerRealtimeByte('!', ControllerCommandClass::ManagedJobStream, 0, true, writeErr)
+                          : writeControllerLine("P000", ControllerCommandClass::ManagedJobStream, true, writeErr);
+    if (!sent) {
+      const String error = String(isGrbl ? "GRBL realtime pause (!)" : "P000 realtime pause") + " rejected: " +
                            (writeErr.length() > 0 ? writeErr : "UART write failed");
-      setJobCommunicationLost(error, "P000");
+      if (isGrbl) {
+        setJobCommunicationLost(error, "!");
+      } else {
+        setJobCommunicationLost(error, "P000");
+      }
       touchJobStatus();
       return {false, true, true, 503, "COMM_ERROR", jobStatus.lastError};
+    }
+    if (isGrbl) {
+      controllerConfigState.motionState = ControllerMotionState::Hold;
+      controllerConfigState.motionComplete = false;
     }
     jobStatus.pauseRequested = true;
     jobStatus.stopRequested = false;
@@ -9919,9 +10341,12 @@ MachineOperationResult performJobPause() {
     jobStatus.state = JobRunnerState::PausedIntact;
     jobStatus.pauseRequested = false;
     jobStatus.pausedAtMs = millis();
-    jobStatus.streamingPausedReason =
-        "Motion held — cutter remains running. Direct Resume is valid until any manual movement.";
-    message = "Realtime hold requested with P000. Motion held — cutter remains running.";
+    jobStatus.streamingPausedReason = isGrbl
+        ? "GRBL feed hold (!) active. Direct Resume (~) is valid until any manual movement."
+        : "Motion held — cutter remains running. Direct Resume is valid until any manual movement.";
+    message = isGrbl
+        ? "GRBL realtime feed hold requested with '!'."
+        : "Realtime hold requested with P000. Motion held — cutter remains running.";
   } else {
     jobStatus.pauseRequested = true;
     jobStatus.stopRequested = false;
@@ -9967,8 +10392,12 @@ MachineOperationResult performJobResume() {
   }
   if (realtimeHold) {
     String writeErr;
-    if (!writeControllerLine("R000", ControllerCommandClass::ManagedJobStream, true, writeErr)) {
-      jobStatus.lastError = "R000 realtime resume rejected: " +
+    const bool sent = (controllerConfigState.activeType == ControllerType::Grbl)
+                          ? writeControllerRealtimeByte('~', ControllerCommandClass::ManagedJobStream, 0, true, writeErr)
+                          : writeControllerLine("R000", ControllerCommandClass::ManagedJobStream, true, writeErr);
+    if (!sent) {
+      jobStatus.lastError = String(controllerConfigState.activeType == ControllerType::Grbl ? "~" : "R000") +
+                            " realtime resume rejected: " +
                             (writeErr.length() > 0 ? writeErr : "UART write failed");
       touchJobStatus();
       return {false, true, true, 503, "COMM_ERROR", jobStatus.lastError};
@@ -10916,8 +11345,12 @@ void startMachineOperationStep() {
   // engine must do the same to keep step responses correctly aligned.
   drainMarlinInput();
   String writeErr;
-  if (!writeControllerLine(step.command, ControllerCommandClass::OrdinarySync,
-                           machineOp.commToken, false, writeErr)) {
+  const bool written = (controllerConfigState.activeType == ControllerType::Grbl && step.command == "?")
+                           ? writeControllerRealtimeByte('?', ControllerCommandClass::OrdinarySync,
+                                                         machineOp.commToken, false, writeErr)
+                           : writeControllerLine(step.command, ControllerCommandClass::OrdinarySync,
+                                                 machineOp.commToken, false, writeErr);
+  if (!written) {
     machineOpResult = {false, true, true, 503, "COMM_ERROR", writeErr};
     // Admission-time write failure: the dispatch tail publishes this result once.
     completeMachineOperation(machineOpResult, MachineOpCompletion::PreWriteFailure, false);
@@ -10992,6 +11425,21 @@ MachineOperationResult finalizeMachineOperation() {
     machineFrame.machineValid = machineFrame.homedX && machineFrame.homedY && machineFrame.homedZ;
 
     if (axes == "all") {
+      if (controllerConfigState.activeType == ControllerType::Grbl) {
+        if (operatorStopLatch == OperatorStopLatch::HomeRequired) {
+          operatorStopLatch = OperatorStopLatch::None;
+          operatorStopLatchRestartRequested = false;
+          logJobEvent("GRBL Home complete; stop latch cleared. Normal controls restored.");
+        }
+        machineFrame.absoluteFromHome = true;
+        machineFrame.manualWorkFrameValid = false;
+        machineFrame.workZeroValid = true;
+        ++machineFrame.homingEpoch;
+        char session[24];
+        snprintf(session, sizeof(session), "%08lX-%lu", static_cast<unsigned long>(esp_random()),
+                 static_cast<unsigned long>(machineFrame.homingEpoch));
+        machineFrame.homingSessionId = session;
+      } else {
       int32_t homeCountX = 0;
       int32_t homeCountY = 0;
       int32_t homeCountZ = 0;
@@ -11032,6 +11480,7 @@ MachineOperationResult finalizeMachineOperation() {
       snprintf(session, sizeof(session), "%08lX-%lu", static_cast<unsigned long>(esp_random()),
                static_cast<unsigned long>(machineFrame.homingEpoch));
       machineFrame.homingSessionId = session;
+      }
     } else {
       machineFrame.workZeroValid = false;
       machineFrame.absoluteFromHome = false;
@@ -11125,6 +11574,23 @@ bool processMachineOperation() {
     switch (step.capture) {
       case MachineOpCapture::Before: {
         machineOp.before = machineOp.responseBuffer;
+        if (controllerConfigState.activeType == ControllerType::Grbl) {
+          ControllerStatusReport report;
+          if (!activeControllerAdapter().parseStatus(machineOp.before.c_str(), report, &controllerConfigState.lastWco) ||
+              !report.position.valid || !report.position.hasMachine) {
+            completeMachineOperation(
+                {false, true, true, 502, "POSITION_CAPTURE_FAILED",
+                 "Zero was not changed: GRBL status position is missing or invalid"},
+                MachineOpCompletion::ControllerError);
+            return false;
+          }
+          if (machineOp.homedFrame) {
+            machineOp.targetMachineX = report.position.machineX;
+            machineOp.targetMachineY = report.position.machineY;
+            machineOp.targetMachineZ = report.position.machineZ;
+          }
+          break;
+        }
         float x = 0, y = 0, z = 0;
         int32_t cx = 0, cy = 0, cz = 0;
         // M400 has completed. Require a complete fresh position before issuing
@@ -11225,25 +11691,31 @@ MachineOperationResult admitMachineOperation(MachineOpKind kind, const String &a
     if (axes != "x" && axes != "y" && axes != "z" && axes != "xy" && axes != "all") {
       return {false, false, true, 400, "INVALID_PAYLOAD", "axes must be x, y, z, xy, or all"};
     }
-    String command = "G28";
-    if (axes == "x") command += " X";
-    else if (axes == "y") command += " Y";
-    else if (axes == "z") command += " Z";
-    else if (axes == "xy") command += " X Y";
-    appendMachineOpStep(command.c_str(), 120000, "Marlin homing failed: ");
-    appendMachineOpStep("M400", 120000, "Marlin homing failed: ");
-    if (axes == "all") {
-      appendMachineOpStep("G54", 3000, "Homing completed but the baseline work frame failed: ",
-                          MachineOpCapture::None, MachineOpInvalidation::BaselineFrame);
-      appendMachineOpStep("G92 X0 Y0 Z0", 3000, "Homing completed but the baseline work frame failed: ",
-                          MachineOpCapture::None, MachineOpInvalidation::BaselineFrame);
-      appendMachineOpStep("M114", 3000, "Homing completed but the baseline work frame failed: ",
+    if (controllerConfigState.activeType == ControllerType::Grbl) {
+      appendMachineOpStep("$H", 120000, "GRBL homing failed: ");
+      appendMachineOpStep("?", 3000, "GRBL homing status check failed: ",
                           MachineOpCapture::Counts, MachineOpInvalidation::BaselineFrame);
-      appendMachineOpStep("M503", 10000,
-                          "Homing completed but absolute machine coordinates could not be established from M114 Count and M503 M92",
-                          MachineOpCapture::Steps);
     } else {
-      appendMachineOpStep("M114", 3000, "Marlin homing failed: ");
+      String command = "G28";
+      if (axes == "x") command += " X";
+      else if (axes == "y") command += " Y";
+      else if (axes == "z") command += " Z";
+      else if (axes == "xy") command += " X Y";
+      appendMachineOpStep(command.c_str(), 120000, "Marlin homing failed: ");
+      appendMachineOpStep("M400", 120000, "Marlin homing failed: ");
+      if (axes == "all") {
+        appendMachineOpStep("G54", 3000, "Homing completed but the baseline work frame failed: ",
+                            MachineOpCapture::None, MachineOpInvalidation::BaselineFrame);
+        appendMachineOpStep("G92 X0 Y0 Z0", 3000, "Homing completed but the baseline work frame failed: ",
+                            MachineOpCapture::None, MachineOpInvalidation::BaselineFrame);
+        appendMachineOpStep("M114", 3000, "Homing completed but the baseline work frame failed: ",
+                            MachineOpCapture::Counts, MachineOpInvalidation::BaselineFrame);
+        appendMachineOpStep("M503", 10000,
+                            "Homing completed but absolute machine coordinates could not be established from M114 Count and M503 M92",
+                            MachineOpCapture::Steps);
+      } else {
+        appendMachineOpStep("M114", 3000, "Marlin homing failed: ");
+      }
     }
   } else if (kind == MachineOpKind::SetWorkZero) {
     if (machineFrameControlBusy()) {
@@ -11260,14 +11732,22 @@ MachineOperationResult admitMachineOperation(MachineOpKind kind, const String &a
       return {false, false, true, 400, "INVALID_PAYLOAD", "axes must be x, y, or xyz"};
     }
     machineOp.homedFrame = homedFrame;
-    appendMachineOpStep("M400", 120000, "Marlin work-zero capture failed: ");
-    appendMachineOpStep("M114", 3000, "Marlin work-zero capture failed: ", MachineOpCapture::Before);
-    String zeroCommand = "G92";
-    if (axes == "x" || axes == "xyz") zeroCommand += " X0";
-    if (axes == "y" || axes == "xyz") zeroCommand += " Y0";
-    if (axes == "xyz") zeroCommand += " Z0";
-    appendMachineOpStep(zeroCommand.c_str(), 3000, "Marlin work-zero transaction failed: ");
-    appendMachineOpStep("M114", 3000, "Marlin work-zero transaction failed: ", MachineOpCapture::After);
+    if (controllerConfigState.activeType == ControllerType::Grbl) {
+      appendMachineOpStep("G4 P0", 120000, "GRBL work-zero wait failed: ");
+      appendMachineOpStep("?", 3000, "GRBL work-zero capture failed: ", MachineOpCapture::Before);
+      const ControllerCommand zeroCmd = activeControllerAdapter().setWorkZero(axes.c_str());
+      appendMachineOpStep(zeroCmd.text.c_str(), 3000, "GRBL work-zero transaction failed: ");
+      appendMachineOpStep("?", 3000, "GRBL work-zero transaction failed: ", MachineOpCapture::After);
+    } else {
+      appendMachineOpStep("M400", 120000, "Marlin work-zero capture failed: ");
+      appendMachineOpStep("M114", 3000, "Marlin work-zero capture failed: ", MachineOpCapture::Before);
+      String zeroCommand = "G92";
+      if (axes == "x" || axes == "xyz") zeroCommand += " X0";
+      if (axes == "y" || axes == "xyz") zeroCommand += " Y0";
+      if (axes == "xyz") zeroCommand += " Z0";
+      appendMachineOpStep(zeroCommand.c_str(), 3000, "Marlin work-zero transaction failed: ");
+      appendMachineOpStep("M114", 3000, "Marlin work-zero transaction failed: ", MachineOpCapture::After);
+    }
   } else {
     machineOp.toolChangeZZero = toolChangeZZeroWindowOpen();
     if (machineFrameControlBusy() && !machineOp.toolChangeZZero) {
@@ -11279,10 +11759,18 @@ MachineOperationResult admitMachineOperation(MachineOpKind kind, const String &a
               "an active homed or manually confirmed work frame is required before setting Z zero"};
     }
     machineOp.homedFrame = machineFrame.absoluteFromHome;
-    appendMachineOpStep("M400", 120000, "Marlin Z-zero capture failed: ");
-    appendMachineOpStep("M114", 3000, "Marlin Z-zero capture failed: ", MachineOpCapture::Before);
-    appendMachineOpStep("G92 Z0", 3000, "Marlin Z-zero transaction failed: ");
-    appendMachineOpStep("M114", 3000, "Marlin Z-zero transaction failed: ", MachineOpCapture::After);
+    if (controllerConfigState.activeType == ControllerType::Grbl) {
+      appendMachineOpStep("G4 P0", 120000, "GRBL Z-zero wait failed: ");
+      appendMachineOpStep("?", 3000, "GRBL Z-zero capture failed: ", MachineOpCapture::Before);
+      const ControllerCommand zeroCmd = activeControllerAdapter().setWorkZero("z");
+      appendMachineOpStep(zeroCmd.text.c_str(), 3000, "GRBL Z-zero transaction failed: ");
+      appendMachineOpStep("?", 3000, "GRBL Z-zero transaction failed: ", MachineOpCapture::After);
+    } else {
+      appendMachineOpStep("M400", 120000, "Marlin Z-zero capture failed: ");
+      appendMachineOpStep("M114", 3000, "Marlin Z-zero capture failed: ", MachineOpCapture::Before);
+      appendMachineOpStep("G92 Z0", 3000, "Marlin Z-zero transaction failed: ");
+      appendMachineOpStep("M114", 3000, "Marlin Z-zero transaction failed: ", MachineOpCapture::After);
+    }
   }
 
   std::string reserveErr;
@@ -11507,30 +11995,52 @@ void handleTouchPlateZZero() {
     runFrameCommand("G90", restoreResponse);
     sendJsonError(502, message + ": " + response);
   };
-  if (!runFrameCommand("M5", response) || !runFrameCommand("M400", response, 120000) ||
+  const bool isGrbl = (controllerConfigState.activeType == ControllerType::Grbl);
+  const char *waitCmd = isGrbl ? "G4 P0" : "M400";
+  auto runPosQuery = [&](String &out) -> bool {
+    if (!isGrbl) return runFrameCommand("M114", out);
+    String writeErr;
+    if (!writeControllerRealtimeByte('?', ControllerCommandClass::OrdinarySync, 0, false, writeErr)) {
+      response = writeErr;
+      return false;
+    }
+    const uint32_t start = millis();
+    out = "";
+    while (millis() - start < 500) {
+      while (Serial.available() > 0) out += static_cast<char>(Serial.read());
+      if (out.indexOf('>') >= 0) break;
+      delay(1);
+    }
+    if (out.length() > 0) {
+      addMarlinLog("rx", false, out);
+      updatePositionFromMarlinResponse(out);
+    }
+    return out.indexOf('<') >= 0;
+  };
+  if (!runFrameCommand("M5", response) || !runFrameCommand(waitCmd, response, 120000) ||
       !runFrameCommand("G21", response) || !runFrameCommand("G90", response) ||
-      !runFrameCommand("G54", response) || !runFrameCommand("M114", before)) {
-    failProbe("Marlin did not prepare touch-plate probing");
+      !runFrameCommand("G54", response) || !runPosQuery(before)) {
+    failProbe("Controller did not prepare touch-plate probing");
     return;
   }
   if (!runFrameCommand("G91", response)) {
-    failProbe("Marlin did not enter relative mode for touch-plate probing");
+    failProbe("Controller did not enter relative mode for touch-plate probing");
     return;
   }
   const String probeCommand = "G38.2 Z-" + String(toolChangeSettings.touchPlateProbeDistance, 3) +
                               " F" + String(toolChangeSettings.touchPlateProbeFeed, 1);
   if (!runFrameCommand(probeCommand, response, 120000) || !runFrameCommand("G90", response) ||
-      !runFrameCommand("M400", response, 120000) || !runFrameCommand("M114", contact)) {
+      !runFrameCommand(waitCmd, response, 120000) || !runPosQuery(contact)) {
     failProbe("Touch plate was not reached within the configured probe distance");
     return;
   }
   const float contactMachineZ = machineFrame.machineZ;
-  const String zeroCommand = "G92 Z" + String(toolChangeSettings.touchPlateThickness, 3);
+  const String zeroCommand = (isGrbl ? "G10 L20 P1 Z" : "G92 Z") + String(toolChangeSettings.touchPlateThickness, 3);
   const float retractTarget = toolChangeSettings.touchPlateThickness + toolChangeSettings.touchPlateRetractDistance;
   const String retractCommand = "G0 Z" + String(retractTarget, 3) + " F" +
                                 String(toolChangeSettings.touchPlateProbeFeed, 1);
   if (!runFrameCommand(zeroCommand, response) || !runFrameCommand(retractCommand, response, 120000) ||
-      !runFrameCommand("M400", response, 120000) || !runFrameCommand("M114", after)) {
+      !runFrameCommand(waitCmd, response, 120000) || !runPosQuery(after)) {
     failProbe("Touch-plate Z zero or retract failed");
     return;
   }
@@ -12223,6 +12733,9 @@ void startHttpServer() {
   operatorRoute("/api/license", HTTP_DELETE, handleLicenseDelete);
   operatorRoute("/api/system/restart", HTTP_POST, handleSystemRestart);
   httpRoute("/api/machine/info", HTTP_GET, handleMachineInfo);
+  httpRoute("/api/controller", HTTP_GET, handleControllerGet);
+  operatorRoute("/api/controller", HTTP_POST, handleControllerPost);
+  operatorRoute("/api/controller/detect", HTTP_POST, handleControllerDetect);
   operatorRoute("/api/machine/refresh", HTTP_POST, handleMachineRefresh);
   operatorRoute("/api/machine/apply", HTTP_POST, handleMachineApply);
   operatorRoute("/api/machine/save", HTTP_POST, handleMachineSave);
@@ -12336,7 +12849,8 @@ void startHttpServer() {
 } // namespace
 
 void setup() {
-  Serial.begin(kMarlinBaudrate, SERIAL_8N1, kMarlinRxPin, kMarlinTxPin);
+  loadControllerConfig();
+  Serial.begin(controllerConfigState.activeBaudrate, SERIAL_8N1, kMarlinRxPin, kMarlinTxPin);
   // Persist controller health transitions (unresponsive / recovering /
   // restored) to the SD system log; routine Waiting round-trips stay silent.
   controllerCommManager.onStateChange =

@@ -21,6 +21,15 @@ const travelSpeedStatus = document.querySelector('#travel-speed-status');
 const readMarlinLimitsButton = document.querySelector('#read-marlin-limits');
 const machineInfoSummary = document.querySelector('#machine-info-summary');
 const refreshMachineInfoButton = document.querySelector('#refresh-machine-info');
+const machineConfigPanel = document.querySelector('.machine-config-panel');
+const controllerActiveBadge = document.querySelector('#controller-active-badge');
+const controllerModeSelect = document.querySelector('#controller-mode-select');
+const controllerTypeSelect = document.querySelector('#controller-type-select');
+const controllerBaudSelect = document.querySelector('#controller-baud-select');
+const controllerApplyBtn = document.querySelector('#controller-apply-btn');
+const controllerDetectBtn = document.querySelector('#controller-detect-btn');
+const controllerSettingsStatus = document.querySelector('#controller-settings-status');
+const controllerCapabilitiesList = document.querySelector('#controller-capabilities-list');
 const refreshMachineConfigButton = document.querySelector('#refresh-machine-config');
 const machineConfigForms = [...document.querySelectorAll('[data-machine-group]')];
 const softwareEndstopStatus = document.querySelector('#software-endstop-status');
@@ -84,6 +93,9 @@ let uploadThumbnailModule = null;
 uploadThumbnailPromise.then((mod) => { uploadThumbnailModule = mod; }).catch(() => {});
 const toolChangeSettingsPromise = import('/lib/tool-change-settings.js');
 const thumbnailSettingsPromise = import('/lib/thumbnail-settings.js');
+const controllerAdapterPromise = import('/lib/controller-adapter.js');
+let controllerAdapterModule = null;
+let currentControllerState = null;
 const thumbnailViewMode = document.querySelector('#thumbnail-view-mode');
 const thumbnailViewStatus = document.querySelector('#thumbnail-view-status');
 
@@ -1400,19 +1412,35 @@ travelSpeedNumberInput?.addEventListener('change', (event) => saveTravelSpeed(ev
 readMarlinLimitsButton?.addEventListener('click', async () => {
   if (!motionSettingsModule) return;
   readMarlinLimitsButton.disabled = true;
+  const isGrbl = currentControllerState?.type === 'grbl';
   try {
     const res = await fetch('/api/cmd', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'M503' }),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: isGrbl ? JSON.stringify({ cmd: '$$' }) : JSON.stringify({ cmd: 'M503' }),
     });
     const data = await readJson(res);
-    if (!res.ok || data.ok === false) throw new Error(data.error || 'M503 failed');
-    const limits = motionSettingsModule.parseMarlinMaxFeedrates(data.response || '');
-    if (!limits) throw new Error('M503 response did not contain usable M203 X/Y limits');
-    const settings = motionSettingsModule.saveMotionSettings({ marlinMaxFeedrates: limits });
-    showTravelSpeed(settings.travelSpeedMmS, settings);
-    dispatchEvent(new CustomEvent('cnc-motion-settings-change', { detail: settings }));
+    if (!res.ok || data.ok === false) throw new Error(data.error || `${isGrbl ? '$$' : 'M503'} failed`);
+    if (isGrbl) {
+      const m110 = String(data.response || '').match(/\$110=(\d+(?:\.\d+)?)/);
+      const m111 = String(data.response || '').match(/\$111=(\d+(?:\.\d+)?)/);
+      const xMmS = m110 ? Number(m110[1]) / 60 : null;
+      const yMmS = m111 ? Number(m111[1]) / 60 : null;
+      if (xMmS && yMmS) {
+        const settings = motionSettingsModule.saveMotionSettings({ marlinMaxFeedrates: { x: xMmS, y: yMmS } });
+        showTravelSpeed(settings.travelSpeedMmS, settings);
+        dispatchEvent(new CustomEvent('cnc-motion-settings-change', { detail: settings }));
+      }
+      if (travelSpeedStatus) travelSpeedStatus.textContent = `Read GRBL $$ limits${xMmS ? ` (X ${xMmS.toFixed(0)} mm/s, Y ${yMmS.toFixed(0)} mm/s)` : ''}.`;
+    } else {
+      const limits = motionSettingsModule.parseMarlinMaxFeedrates(data.response || '');
+      if (!limits) throw new Error('M503 response did not contain usable M203 X/Y limits');
+      const settings = motionSettingsModule.saveMotionSettings({ marlinMaxFeedrates: limits });
+      showTravelSpeed(settings.travelSpeedMmS, settings);
+      dispatchEvent(new CustomEvent('cnc-motion-settings-change', { detail: settings }));
+    }
   } catch (err) {
-    if (travelSpeedStatus) travelSpeedStatus.textContent = `Could not read Marlin M203 limits: ${err.message}`;
+    if (travelSpeedStatus) travelSpeedStatus.textContent = `Could not read controller limits: ${err.message}`;
   } finally {
     readMarlinLimitsButton.disabled = false;
   }
@@ -1517,8 +1545,102 @@ window.addEventListener('cnc-modules-changed', (event) => {
   renderModulesLicensePanel(event.detail);
 });
 
+function applyControllerCapabilitiesToSettings(ctrl) {
+  if (!ctrl || !controllerAdapterModule) return;
+  const hasMarlinConfig = controllerAdapterModule.hasCapability(ctrl, 'marlinMotionConfig');
+  if (machineConfigPanel) {
+    machineConfigPanel.hidden = !hasMarlinConfig;
+  }
+  if (readMarlinLimitsButton) {
+    readMarlinLimitsButton.textContent = ctrl.type === 'grbl'
+      ? 'Read Limits from GRBL ($$)'
+      : 'Read Limits from Marlin (M503)';
+  }
+  if (refreshMachineInfoButton) {
+    refreshMachineInfoButton.textContent = ctrl.type === 'grbl' ? 'Refresh Info ($I)' : 'Refresh M115';
+  }
+}
+
+function renderControllerSettings(raw) {
+  if (!controllerAdapterModule || !raw) return;
+  const ctrl = controllerAdapterModule.normalizeControllerState(raw);
+  currentControllerState = ctrl;
+  if (controllerActiveBadge) {
+    controllerActiveBadge.textContent = `${ctrl.type.toUpperCase()} · ${controllerAdapterModule.formatMotionStateLabel(ctrl)}`;
+  }
+  if (controllerModeSelect && document.activeElement !== controllerModeSelect) {
+    controllerModeSelect.value = ctrl.mode;
+  }
+  if (controllerTypeSelect && document.activeElement !== controllerTypeSelect) {
+    controllerTypeSelect.value = ctrl.selectedType === 'auto' ? ctrl.type : ctrl.selectedType;
+  }
+  if (controllerBaudSelect && document.activeElement !== controllerBaudSelect) {
+    controllerBaudSelect.value = String(ctrl.configuredBaudrate || 0);
+  }
+  if (controllerSettingsStatus) {
+    controllerSettingsStatus.textContent =
+      `Active: ${ctrl.identity} (${ctrl.type.toUpperCase()}) at ${ctrl.baudrate} bps · Motion: ${controllerAdapterModule.formatMotionStateLabel(ctrl)}${ctrl.detectedType && ctrl.detectedType !== 'unknown' ? ` · Detected: ${ctrl.detectedType.toUpperCase()}` : ''}`;
+  }
+  if (controllerCapabilitiesList) {
+    const summary = controllerAdapterModule.getControllerCapabilitiesSummary(ctrl.capabilities);
+    controllerCapabilitiesList.innerHTML = summary
+      .map((item) => `<span class="controller-cap-pill ${item.supported ? 'is-supported' : ''}">${html(item.label)}</span>`)
+      .join('');
+  }
+  applyControllerCapabilitiesToSettings(ctrl);
+}
+
+async function loadControllerConfig() {
+  controllerAdapterModule ||= await controllerAdapterPromise;
+  const res = await fetch('/api/controller');
+  const data = await readJson(res);
+  if (res.ok) renderControllerSettings(data);
+  return data;
+}
+
+controllerApplyBtn?.addEventListener('click', async () => {
+  controllerAdapterModule ||= await controllerAdapterPromise;
+  controllerApplyBtn.disabled = true;
+  try {
+    const res = await fetch('/api/controller', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: controllerModeSelect?.value || 'manual',
+        type: controllerTypeSelect?.value || 'marlin',
+        baudrate: Number(controllerBaudSelect?.value || 0),
+      }),
+    });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to apply controller');
+    renderControllerSettings(data);
+    await loadMachineInfo().catch(() => {});
+  } catch (err) {
+    if (controllerSettingsStatus) controllerSettingsStatus.textContent = err.message;
+  } finally {
+    controllerApplyBtn.disabled = false;
+  }
+});
+
+controllerDetectBtn?.addEventListener('click', async () => {
+  controllerAdapterModule ||= await controllerAdapterPromise;
+  controllerDetectBtn.disabled = true;
+  if (controllerSettingsStatus) controllerSettingsStatus.textContent = 'Probing UART for Marlin / GRBL...';
+  try {
+    const res = await fetch('/api/controller/detect', { method: 'POST' });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Auto-detect failed');
+    renderControllerSettings(data);
+  } catch (err) {
+    if (controllerSettingsStatus) controllerSettingsStatus.textContent = err.message;
+  } finally {
+    controllerDetectBtn.disabled = false;
+  }
+});
+
 async function init() {
   bootingInitialRoute = true;
+  controllerAdapterModule = await controllerAdapterPromise.catch(() => null);
   const initialView = await resolveInitialView();
   showView(initialView);
   const motion = await motionSettingsPromise;
@@ -1528,12 +1650,16 @@ async function init() {
   window.CncTelemetry?.subscribe('system', (data) => {
     if (data) applyHealth(data.health || data);
   });
+  window.CncTelemetry?.subscribe('controller', (data) => {
+    if (data) renderControllerSettings(data);
+  });
   window.CncTelemetry?.subscribe('job', (data) => {
     applyJobStatus(data);
     renderCurrentJob();
   });
   window.CncTelemetry?.subscribe('log', applyLogs);
   window.CncTelemetry?.start();
+  loadControllerConfig().catch(() => {});
   renderCurrentJob();
   renderModulesLicensePanel();
   await ensureViewData(initialView);

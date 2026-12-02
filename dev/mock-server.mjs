@@ -5,8 +5,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MockJobRunner } from './mock-job-runner.mjs';
+import { MockGrbl } from './mock-grbl.mjs';
 import { MockMarlin } from './mock-marlin.mjs';
 import { MockSD } from './mock-sd.mjs';
+import {
+  DEFAULT_BAUDRATES,
+  DEFAULT_CAPABILITIES,
+  SUPPORTED_CONTROLLERS,
+  normalizeControllerType,
+} from '../www/lib/controller-adapter.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -92,12 +99,13 @@ function safeUploadName(filename) {
 }
 
 function updateMockSafeZ(env) {
-  const machine = env.marlin.machine;
+  const backend = env.activeBackend ? env.activeBackend() : env.marlin;
+  const machine = backend.machine;
   const zero = env.frame.absoluteFromHome && env.frame.workZeroValid ? env.frame.workZeroMachine : null;
   const workMin = zero ? machine.zMin - Number(zero.z) : machine.zMin;
   const workMax = zero ? machine.zMax - Number(zero.z) : machine.zMax;
   env.frame.safeZ = {
-    workMin, workMax, liftMin: Math.max(workMin, Number(env.marlin.position.z)),
+    workMin, workMax, liftMin: Math.max(workMin, Number(backend.position.z)),
     machineMin: machine.zMin, machineMax: machine.zMax,
     mappedToMachine: Boolean(zero), toolLengthReference: 'active-work-zero',
     toolChangeParkMachineZ: env.toolChangeSettings?.parkMachineZ ?? machine.zMax,
@@ -105,9 +113,10 @@ function updateMockSafeZ(env) {
 }
 
 function syncMockFrame(env) {
+  const backend = env.activeBackend ? env.activeBackend() : env.marlin;
   env.frame.positionValid = true;
-  env.frame.machine = { ...env.marlin.machinePosition };
-  env.frame.work = { ...env.marlin.position };
+  env.frame.machine = { ...backend.machinePosition };
+  env.frame.work = { ...backend.position };
   updateMockSafeZ(env);
   env.frame.revision += 1;
 }
@@ -124,6 +133,31 @@ async function staticFile(wwwRoot, pathname) {
   return { body: await readFile(target), contentType: CONTENT_TYPES[path.extname(target).toLowerCase()] || 'application/octet-stream' };
 }
 
+function controllerCapabilitiesFor(type) {
+  const caps = DEFAULT_CAPABILITIES[type] || DEFAULT_CAPABILITIES.marlin;
+  return { ...caps };
+}
+
+function buildControllerPayload(env) {
+  const type = env.controller.activeType;
+  return {
+    ok: true,
+    mode: env.controller.mode,
+    selectedType: env.controller.selectedType,
+    activeType: type,
+    type,
+    detectedType: env.controller.detectedType,
+    identity: env.controller.identity,
+    baudrate: env.controller.baudrate,
+    configuredBaudrate: env.controller.configuredBaudrate,
+    motionState: env.controller.motionState,
+    commandAcknowledged: env.controller.commandAcknowledged,
+    motionComplete: env.controller.motionComplete,
+    capabilities: controllerCapabilitiesFor(type),
+    supportedControllers: [...SUPPORTED_CONTROLLERS],
+  };
+}
+
 export async function createMockEnvironment(options = {}) {
   const projectRoot = path.resolve(options.projectRoot || DEFAULT_PROJECT_ROOT);
   const configPath = options.configPath || path.join(projectRoot, 'dev', 'mock-config.json');
@@ -131,17 +165,35 @@ export async function createMockEnvironment(options = {}) {
   const sd = new MockSD(options.mockRoot || path.join(projectRoot, 'dev', 'mock-sd'));
   await sd.seedSamples();
   const marlin = new MockMarlin(config);
+  const grbl = new MockGrbl(config);
+  const initialType = normalizeControllerType(
+    options.controllerType ?? config.controllerType ?? process.env.CNC_MOCK_CONTROLLER ?? 'marlin',
+  );
+  const activeType = initialType === 'auto' ? 'marlin' : initialType;
+  const controller = {
+    mode: initialType === 'auto' ? 'auto' : 'manual',
+    selectedType: initialType,
+    activeType,
+    detectedType: activeType,
+    configuredBaudrate: 0,
+    baudrate: DEFAULT_BAUDRATES[activeType] || 250000,
+    identity: activeType === 'grbl' ? 'Grbl 1.1h' : 'MockMarlin 2.1.1',
+    motionState: 'idle',
+    commandAcknowledged: true,
+    motionComplete: true,
+  };
+  const activeBackend = () => (controller.activeType === 'grbl' ? grbl : marlin);
   const frame = {
-    machine: null, work: { ...marlin.position }, positionValid: true, workZeroMachine: null,
+    machine: null, work: { ...activeBackend().position }, positionValid: true, workZeroMachine: null,
     homedAxes: { x: false, y: false, z: false }, homingEpoch: 0, homingSessionId: '',
     bootSessionId: `mock-boot-${Date.now()}`, absoluteFromHome: false, manualWorkFrameValid: false,
     workZeroValid: false, frameMode: 'untrusted', homeReference: null, revision: 0, zeroRevision: 0, trusted: false,
   };
   const toolChangeSettings = { ...DEFAULT_TOOL_CHANGE_SETTINGS };
-  const bootstrapEnv = { frame, marlin, toolChangeSettings };
+  const bootstrapEnv = { frame, marlin: activeBackend(), toolChangeSettings };
   updateMockSafeZ(bootstrapEnv);
   const runner = new MockJobRunner({
-    sd, marlin, frame, toolChangeSettings, lineDelayMs: config.lineDelayMs,
+    sd, marlin: activeBackend(), frame, toolChangeSettings, lineDelayMs: config.lineDelayMs,
     realtimeHold: config.realtimeHold !== false,
     realisticTestMotionTiming: Boolean(options.realisticTestMotionTiming ?? config.realisticTestMotionTiming),
   });
@@ -178,7 +230,8 @@ export async function createMockEnvironment(options = {}) {
     mockUnlockAll: config.mockUnlockAll !== false,
   };
   return {
-    projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, runner, frame, jog, device, marlinLog,
+    projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, grbl, controller, activeBackend,
+    runner, frame, jog, device, marlinLog,
     toolChangeSettings, recoveryCheckpoint, operator, license, startedAt: Date.now(),
   };
 }
@@ -359,15 +412,21 @@ export async function createMockServer(options = {}) {
         if (!['x', 'y', 'xyz'].includes(axes)) {
           return { ok: false, accepted: true, httpStatus: 400, code: 'INVALID_PAYLOAD', message: 'axes must be x, y, or xyz', body: null };
         }
-        const before = env.marlin.execute('M114').response;
-        env.marlin.execute(axes === 'x' ? 'G92 X0' : axes === 'y' ? 'G92 Y0' : 'G92 X0 Y0 Z0');
-        const after = env.marlin.execute('M114').response;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const posCmd = isGrbl ? '?' : 'M114';
+        const before = backend.execute(posCmd).response;
+        const zeroCmd = isGrbl
+          ? (axes === 'x' ? 'G10 L20 P1 X0' : axes === 'y' ? 'G10 L20 P1 Y0' : 'G10 L20 P1 X0 Y0 Z0')
+          : (axes === 'x' ? 'G92 X0' : axes === 'y' ? 'G92 Y0' : 'G92 X0 Y0 Z0');
+        backend.execute(zeroCmd);
+        const after = backend.execute(posCmd).response;
         syncMockFrame(env);
         if (env.frame.absoluteFromHome) {
-          env.frame.workZeroMachine ||= { ...env.marlin.machinePosition };
-          if (axes === 'x' || axes === 'xyz') env.frame.workZeroMachine.x = env.marlin.machinePosition.x;
-          if (axes === 'y' || axes === 'xyz') env.frame.workZeroMachine.y = env.marlin.machinePosition.y;
-          if (axes === 'xyz') env.frame.workZeroMachine.z = env.marlin.machinePosition.z;
+          env.frame.workZeroMachine ||= { ...backend.machinePosition };
+          if (axes === 'x' || axes === 'xyz') env.frame.workZeroMachine.x = backend.machinePosition.x;
+          if (axes === 'y' || axes === 'xyz') env.frame.workZeroMachine.y = backend.machinePosition.y;
+          if (axes === 'xyz') env.frame.workZeroMachine.z = backend.machinePosition.z;
         }
         env.frame.workZeroValid = true;
         updateMockSafeZ(env);
@@ -380,11 +439,14 @@ export async function createMockServer(options = {}) {
             (env.runner.isActive() && !toolChangeWindow)) {
           return { ok: false, accepted: true, httpStatus: 409, code: 'MACHINE_STATE_CONFLICT', message: 'an active work frame and idle transport or a ready M6 stop are required before setting Z zero', body: null };
         }
-        const before = env.marlin.execute('M114').response;
-        env.marlin.execute('G92 Z0');
-        const after = env.marlin.execute('M114').response;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const posCmd = isGrbl ? '?' : 'M114';
+        const before = backend.execute(posCmd).response;
+        backend.execute(isGrbl ? 'G10 L20 P1 Z0' : 'G92 Z0');
+        const after = backend.execute(posCmd).response;
         syncMockFrame(env);
-        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = env.marlin.machinePosition.z;
+        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = backend.machinePosition.z;
         updateMockSafeZ(env);
         env.frame.zeroRevision = env.frame.revision;
         if (toolChangeWindow) {
@@ -570,10 +632,64 @@ export async function createMockServer(options = {}) {
         return json(res, 200, {
           firmware: 'CNC-ESP32 Mock Dev Server', firmwareVersion: 'mock-dev', buildDate: new Date().toISOString().slice(0, 10),
           buildTime: 'local', uptimeMs: Date.now() - env.startedAt, freeHeap: 0, flashSize: 0, sketchSize: 0,
-          freeSketchSpace: 0, baudrate: 250000, wifiMode: 'mock', ipAddress: '127.0.0.1', ssid: 'DEV MOCK', rssi: 0,
+          freeSketchSpace: 0, baudrate: env.controller.baudrate, controllerType: env.controller.activeType,
+          wifiMode: 'mock', ipAddress: '127.0.0.1', ssid: 'DEV MOCK', rssi: 0,
           sdMounted: true, sdCardType: 'MOCK_FS', sdTotalBytes: 0, sdUsedBytes: 0, sdFreeBytes: 0,
           mockMode: true, modeLabel: 'DEV MOCK - NO REAL MACHINE',
         });
+      }
+      if (req.method === 'GET' && pathname === '/api/controller') {
+        return json(res, 200, buildControllerPayload(env));
+      }
+      if (req.method === 'POST' && pathname === '/api/controller') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'controller configuration requires idle transport' });
+        }
+        const body = await readJson(req);
+        if (body.mode !== undefined) {
+          env.controller.mode = String(body.mode).toLowerCase() === 'auto' ? 'auto' : 'manual';
+        }
+        if (body.type !== undefined) {
+          const nextSel = normalizeControllerType(body.type);
+          env.controller.selectedType = nextSel;
+          if (nextSel === 'auto') {
+            env.controller.mode = 'auto';
+          } else {
+            env.controller.activeType = nextSel;
+          }
+        }
+        if (body.baudrate !== undefined) {
+          const reqBaud = Number(body.baudrate);
+          if (![0, 115200, 250000].includes(reqBaud)) {
+            return json(res, 400, { ok: false, error: 'baudrate must be 0 (auto), 115200, or 250000' });
+          }
+          env.controller.configuredBaudrate = reqBaud;
+        }
+        const active = env.controller.activeType;
+        env.controller.baudrate = env.controller.configuredBaudrate || DEFAULT_BAUDRATES[active] || 250000;
+        env.controller.identity = active === 'grbl' ? 'Grbl 1.1h' : 'MockMarlin 2.1.1';
+        env.controller.detectedType = active;
+        env.runner.marlin = env.activeBackend();
+        syncMockFrame(env);
+        const normState = mockNormalizedAuthoritativeState();
+        triggerStateSliceChange('controller', normState.controller);
+        triggerStateSliceChange('machineProfile', normState.machineProfile);
+        triggerStateSliceChange('machine', normState.machine);
+        return json(res, 200, buildControllerPayload(env));
+      }
+      if (req.method === 'POST' && pathname === '/api/controller/detect') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'controller detection requires idle transport' });
+        }
+        const backend = env.activeBackend();
+        const detected = env.controller.activeType;
+        backend.execute(detected === 'grbl' ? '$I' : 'M115');
+        env.controller.detectedType = detected;
+        env.controller.identity = detected === 'grbl' ? 'Grbl 1.1h' : 'MockMarlin 2.1.1';
+        const normState = mockNormalizedAuthoritativeState();
+        triggerStateSliceChange('controller', normState.controller);
+        triggerStateSliceChange('machineProfile', normState.machineProfile);
+        return json(res, 200, buildControllerPayload(env));
       }
       if (req.method === 'GET' && pathname === '/api/device') {
         return json(res, 200, { ...env.device, localUrl: localUrlForHostname(env.device.hostname) });
@@ -783,15 +899,24 @@ export async function createMockServer(options = {}) {
         if (env.runner.isActive() || (upper === 'M5' && env.runner.status.state === 'RECOVERY_REQUIRED')) {
           return json(res, 409, { ok: false, error: 'active or resumable job; manual command rejected' });
         }
-        const result = env.marlin.execute(command, { priority: upper === 'M5' });
+        const backend = env.activeBackend();
+        const result = backend.execute(command, { priority: upper === 'M5' });
         if (result.timeout || result.controllerState === 'unresponsive') {
           env.runner.controllerState = 'unresponsive';
           env.runner.lastFailedCommand = command;
-          env.runner.lastError = result.error || 'Marlin did not respond within timeout.';
+          env.runner.lastError = result.error || 'Controller did not respond within timeout.';
           return json(res, 503, { ok: false, error: env.runner.lastError, controllerState: 'unresponsive', failedCommand: command });
         }
         if (result.ok === false) {
           return json(res, 400, { ok: false, error: result.error || result.response, response: result.response, controllerState: 'connected' });
+        }
+        if (env.controller.activeType === 'grbl') {
+          env.controller.commandAcknowledged = Boolean(backend.commandAcknowledged);
+          env.controller.motionComplete = Boolean(backend.motionComplete);
+          env.controller.motionState = String(backend.status || 'Idle').split(':')[0].toLowerCase();
+          if (env.controller.motionState === 'run' || env.controller.motionState === 'jog') {
+            env.controller.motionState = 'acknowledged_moving';
+          }
         }
         if (result.ok && env.frame.trusted) syncMockFrame(env);
         return json(res, 200, result);
@@ -921,14 +1046,20 @@ export async function createMockServer(options = {}) {
         if (env.runner.isActive()) return json(res, 409, { ok: false, error: 'homing requires idle Marlin transport' });
         const axes = String((await readJson(req)).axes || 'all').toLowerCase();
         if (!['x', 'y', 'z', 'xy', 'all'].includes(axes)) throw new Error('axes must be x, y, z, xy, or all');
-        env.marlin.allowHoming = true;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        backend.allowHoming = true;
         const suffix = axes === 'all' ? '' : ` ${axes.toUpperCase().split('').join(' ')}`;
-        const result = env.marlin.execute(`G28${suffix}`);
-        env.marlin.allowHoming = false;
+        const result = backend.execute(isGrbl ? '$H' : `G28${suffix}`);
+        backend.allowHoming = false;
         if (!result.ok) return json(res, 502, result);
         if (axes === 'all') {
-          env.marlin.execute('G54');
-          env.marlin.execute('G92 X0 Y0 Z0');
+          if (isGrbl) {
+            backend.execute('?');
+          } else {
+            backend.execute('G54');
+            backend.execute('G92 X0 Y0 Z0');
+          }
           env.frame.homedAxes = { x: true, y: true, z: true };
           env.frame.homingEpoch += 1;
           env.frame.homingSessionId = `mock-home-${env.frame.homingEpoch}-${Date.now()}`;
@@ -937,11 +1068,11 @@ export async function createMockServer(options = {}) {
           env.frame.workZeroValid = true;
           env.frame.frameMode = 'homed';
           env.frame.homeReference = {
-            counts: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.round(env.marlin.machinePosition[axis] * env.marlin.stepsPerMm[axis])])),
-            stepsPerMm: { ...env.marlin.stepsPerMm },
+            counts: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, Math.round(backend.machinePosition[axis] * backend.stepsPerMm[axis])])),
+            stepsPerMm: { ...backend.stepsPerMm },
           };
           env.frame.trusted = true;
-          env.frame.workZeroMachine = { ...env.marlin.machinePosition };
+          env.frame.workZeroMachine = isGrbl ? { ...backend.wco } : { ...backend.machinePosition };
         } else {
           for (const axis of axes) env.frame.homedAxes[axis] = true;
           env.frame.trusted = false;
@@ -953,8 +1084,8 @@ export async function createMockServer(options = {}) {
           env.frame.homeReference = null;
           env.frame.workZeroMachine = null;
         }
-        env.frame.machine = { ...env.marlin.machinePosition };
-        env.frame.work = { ...env.marlin.position };
+        env.frame.machine = { ...backend.machinePosition };
+        env.frame.work = { ...backend.position };
         syncMockFrame(env);
         return json(res, 200, env.frame);
       }
@@ -991,15 +1122,21 @@ export async function createMockServer(options = {}) {
         if (!['x', 'y', 'xyz'].includes(axes)) {
           return json(res, 400, { ok: false, error: 'axes must be x, y, or xyz' });
         }
-        const before = env.marlin.execute('M114').response;
-        env.marlin.execute(axes === 'x' ? 'G92 X0' : axes === 'y' ? 'G92 Y0' : 'G92 X0 Y0 Z0');
-        const after = env.marlin.execute('M114').response;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const posCmd = isGrbl ? '?' : 'M114';
+        const before = backend.execute(posCmd).response;
+        const zeroCmd = isGrbl
+          ? (axes === 'x' ? 'G10 L20 P1 X0' : axes === 'y' ? 'G10 L20 P1 Y0' : 'G10 L20 P1 X0 Y0 Z0')
+          : (axes === 'x' ? 'G92 X0' : axes === 'y' ? 'G92 Y0' : 'G92 X0 Y0 Z0');
+        backend.execute(zeroCmd);
+        const after = backend.execute(posCmd).response;
         syncMockFrame(env);
         if (env.frame.absoluteFromHome) {
-          env.frame.workZeroMachine ||= { ...env.marlin.machinePosition };
-          if (axes === 'x' || axes === 'xyz') env.frame.workZeroMachine.x = env.marlin.machinePosition.x;
-          if (axes === 'y' || axes === 'xyz') env.frame.workZeroMachine.y = env.marlin.machinePosition.y;
-          if (axes === 'xyz') env.frame.workZeroMachine.z = env.marlin.machinePosition.z;
+          env.frame.workZeroMachine ||= { ...backend.machinePosition };
+          if (axes === 'x' || axes === 'xyz') env.frame.workZeroMachine.x = backend.machinePosition.x;
+          if (axes === 'y' || axes === 'xyz') env.frame.workZeroMachine.y = backend.machinePosition.y;
+          if (axes === 'xyz') env.frame.workZeroMachine.z = backend.machinePosition.z;
         }
         env.frame.workZeroValid = true;
         updateMockSafeZ(env);
@@ -1013,11 +1150,14 @@ export async function createMockServer(options = {}) {
             (env.runner.isActive() && !toolChangeWindow)) {
           return json(res, 409, { ok: false, error: 'Home All and an active work frame are required before setting Z zero' });
         }
-        const before = env.marlin.execute('M114').response;
-        env.marlin.execute('G92 Z0');
-        const after = env.marlin.execute('M114').response;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const posCmd = isGrbl ? '?' : 'M114';
+        const before = backend.execute(posCmd).response;
+        backend.execute(isGrbl ? 'G10 L20 P1 Z0' : 'G92 Z0');
+        const after = backend.execute(posCmd).response;
         syncMockFrame(env);
-        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = env.marlin.machinePosition.z;
+        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = backend.machinePosition.z;
         updateMockSafeZ(env);
         env.frame.zeroRevision = env.frame.revision;
         env.runner.markToolChangeZZero('manual');
@@ -1031,22 +1171,27 @@ export async function createMockServer(options = {}) {
           throw new Error('an active work frame and idle transport or a ready M6 stop are required before probing Z zero');
         }
         const settings = env.toolChangeSettings;
-        const before = env.marlin.execute('M114').response;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const waitCmd = isGrbl ? 'G4 P0' : 'M400';
+        const posCmd = isGrbl ? '?' : 'M114';
+        const before = backend.execute(posCmd).response;
         const probeCommand = `G38.2 Z-${settings.touchPlateProbeDistance.toFixed(3)} F${settings.touchPlateProbeFeed.toFixed(1)}`;
-        const commands = ['M5', 'M400', 'G21', 'G90', 'G54', 'G91', probeCommand, 'G90', 'M400', 'M114'];
+        const commands = ['M5', waitCmd, 'G21', 'G90', 'G54', 'G91', probeCommand, 'G90', waitCmd, posCmd];
         let result;
         for (const command of commands) {
-          result = env.marlin.execute(command, { priority: true });
+          result = backend.execute(command, { priority: true });
           if (!result.ok) throw new Error(result.error);
         }
         const contact = result.response;
-        const contactMachineZ = env.marlin.machinePosition.z;
+        const contactMachineZ = backend.machinePosition.z;
+        const zeroCmd = `${isGrbl ? 'G10 L20 P1 Z' : 'G92 Z'}${settings.touchPlateThickness.toFixed(3)}`;
         for (const command of [
-          `G92 Z${settings.touchPlateThickness.toFixed(3)}`,
+          zeroCmd,
           `G0 Z${(settings.touchPlateThickness + settings.touchPlateRetractDistance).toFixed(3)} F${settings.touchPlateProbeFeed.toFixed(1)}`,
-          'M400', 'M114',
+          waitCmd, posCmd,
         ]) {
-          result = env.marlin.execute(command, { priority: true });
+          result = backend.execute(command, { priority: true });
           if (!result.ok) throw new Error(result.error);
         }
         syncMockFrame(env);
@@ -1057,14 +1202,20 @@ export async function createMockServer(options = {}) {
         return json(res, 200, { ok: true, method: 'touchplate', probeCommand, before, contact, after: result.response, frame: env.frame });
       }
       if (req.method === 'GET' && pathname === '/api/machine/info') {
-        const m = env.marlin.machine;
+        const backend = env.activeBackend();
+        const m = backend.machine;
+        const isGrbl = env.controller.activeType === 'grbl';
         return json(res, 200, {
-          available: true, refreshing: false, firmwareName: 'MockMarlin 2.1.1', machineType: 'DEV-MOCK', sourceCodeUrl: 'local',
+          available: true, refreshing: false,
+          firmwareName: isGrbl ? 'MockGrbl 1.1h' : 'MockMarlin 2.1.1',
+          machineType: isGrbl ? 'DEV-MOCK-GRBL' : 'DEV-MOCK',
+          sourceCodeUrl: 'local',
           full: { xMin: m.xMin, xMax: m.xMax, yMin: m.yMin, yMax: m.yMax, zMin: m.zMin, zMax: m.zMax },
           work: { xMin: m.xMin, xMax: m.xMax, yMin: m.yMin, yMax: m.yMax, zMin: m.zMin, zMax: m.zMax },
           capabilities: {
-            emergencyParser: true, realtimeHold: env.runner.realtimeHold, arcs: true,
-            autoreportPosition: true, eeprom: true, sdCard: true, motionModes: true,
+            emergencyParser: true, realtimeHold: isGrbl ? true : env.runner.realtimeHold, arcs: true,
+            autoreportPosition: isGrbl, eeprom: true, sdCard: !isGrbl, motionModes: true,
+            ...controllerCapabilitiesFor(env.controller.activeType),
           },
           refreshedAtMs: Date.now() - env.startedAt, lastError: '',
         });
@@ -1089,8 +1240,9 @@ export async function createMockServer(options = {}) {
         return json(res, 200, { ok: true, settings });
       }
       if (req.method === 'POST' && pathname === '/api/machine/refresh') {
-        env.marlin.execute('M115');
-        return json(res, 202, { ok: true, message: 'M115 discovery queued' });
+        const isGrbl = env.controller.activeType === 'grbl';
+        env.activeBackend().execute(isGrbl ? '$I' : 'M115');
+        return json(res, 202, { ok: true, message: isGrbl ? '$I discovery queued' : 'M115 discovery queued' });
       }
       if (req.method === 'POST' && pathname === '/api/machine/apply') {
         if (env.runner.isActive()) return json(res, 409, { ok: false, error: 'machine configuration requires idle Marlin transport' });
@@ -1526,13 +1678,18 @@ export async function createMockServer(options = {}) {
       },
       controller: {
         ...env.runner.controllerSlice(),
-        type: 'marlin',
+        type: env.controller.activeType,
+        mode: env.controller.mode,
+        selectedType: env.controller.selectedType,
+        detectedType: env.controller.detectedType,
+        baudrate: env.controller.baudrate,
+        configuredBaudrate: env.controller.configuredBaudrate,
+        identity: env.controller.identity,
+        motionState: env.controller.motionState,
+        commandAcknowledged: env.controller.commandAcknowledged,
+        motionComplete: env.controller.motionComplete,
         lastError: env.runner.status.lastError || null,
-        capabilities: {
-          homing: true, absoluteMachineMove: true, positionReports: true,
-          pause: true, resume: true, stop: true, feedOverride: true,
-          arcs: true, toolChange: true,
-        },
+        capabilities: controllerCapabilitiesFor(env.controller.activeType),
       },
       machine: mockMachineSlice(),
       job: env.runner.snapshot(),
@@ -1548,13 +1705,9 @@ export async function createMockServer(options = {}) {
       },
       machineProfile: {
         name: 'LowRider3',
-        firmwareName: 'MockMarlin 2.1.1',
-        machineType: 'CNC',
-        capabilities: {
-          homing: true, absoluteMachineMove: true, positionReports: true,
-          pause: true, resume: true, stop: true, feedOverride: true,
-          arcs: true, toolChange: true,
-        },
+        firmwareName: env.controller.activeType === 'grbl' ? 'MockGrbl 1.1h' : 'MockMarlin 2.1.1',
+        machineType: env.controller.activeType === 'grbl' ? 'GRBL' : 'CNC',
+        capabilities: controllerCapabilitiesFor(env.controller.activeType),
       },
     };
   }
@@ -2238,7 +2391,9 @@ export async function startMockServer(options = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  startMockServer().catch((error) => {
+  const controllerArg = process.argv.find((arg) => arg.startsWith('--controller='));
+  const controllerType = controllerArg ? controllerArg.split('=')[1] : undefined;
+  startMockServer(controllerType ? { controllerType } : {}).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });

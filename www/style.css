@@ -2110,3 +2110,30 @@ a[data-icon],
 .module-tier-badge.is-locked {
   color: var(--cnc-muted, #9fb0bd);
 }
+
+.controller-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.controller-capabilities-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.controller-cap-pill {
+  font-size: 0.74rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 152, 180, 0.35);
+  opacity: 0.55;
+}
+
+.controller-cap-pill.is-supported {
+  opacity: 1;
+  border-color: var(--cnc-accent, #22d3ee);
+  color: var(--cnc-accent, #22d3ee);
+}

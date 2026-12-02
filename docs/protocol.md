@@ -998,3 +998,58 @@ Missing SD UI files fall back to the built-in SPIFFS files. API routes, `/wifi`,
 generated `/files` route keep priority over SD static files.
 
 HTML, JavaScript, and CSS responses include `Cache-Control: no-store` for easier development.
+
+## Controller Abstraction Layer (US-01)
+
+### `GET /api/controller`
+
+Returns active controller configuration, detected type, UART baudrate, motion state (distinguishing command acknowledgement from physical motion completion), and capability flags:
+
+```json
+{
+  "ok": true,
+  "mode": "manual",
+  "selectedType": "marlin",
+  "activeType": "marlin",
+  "detectedType": "marlin",
+  "identity": "Marlin 2.1.1",
+  "baudrate": 250000,
+  "configuredBaudrate": 0,
+  "motionState": "idle",
+  "commandAcknowledged": true,
+  "motionComplete": true,
+  "capabilities": {
+    "homing": true,
+    "absoluteMachineMove": true,
+    "positionReports": true,
+    "pause": true,
+    "resume": true,
+    "stop": true,
+    "feedOverride": true,
+    "arcs": true,
+    "toolChange": true,
+    "realtimeStatus": false,
+    "workCoordinateSystems": false,
+    "g92Offset": true,
+    "nativeProbe": true,
+    "eepromSettings": true,
+    "marlinMotionConfig": true,
+    "grblSettings": false,
+    "laserMode": false,
+    "alarmUnlock": false
+  },
+  "supportedControllers": ["marlin", "grbl"]
+}
+```
+
+### `POST /api/controller`
+
+Updates controller selection (`mode`: `"manual"` | `"auto"`, `type`: `"marlin"` | `"grbl"` | `"auto"`, `baudrate`: `0` | `115200` | `250000`) while transport is idle, persists to NVS (`controller`) and SD (`/esp32-cnc/controller.json`), updates UART0 baudrate if changed, and broadcasts `controller`, `machineProfile`, and `machine` telemetry slices.
+
+### `POST /api/controller/detect`
+
+Probes UART0 while idle (`115200` bps `?` / `$I` for GRBL, `250000` bps `M115` for Marlin) and returns the updated `/api/controller` payload.
+
+### `controller` WebSocket Telemetry Slice
+
+Includes `type`, `mode`, `selectedType`, `detectedType`, `baudrate`, `configuredBaudrate`, `identity`, `connected`, `state`, `motionState`, `commandAcknowledged`, `motionComplete`, `communication`, `lastError`, and `capabilities`.

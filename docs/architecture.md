@@ -264,3 +264,9 @@ implies cutter shutdown; the operator UI must say that the cutter remains runnin
 - Additional WebSocket command migrations, including Job Start, Bounding Box, and Jog.
 
 Physical ESP32-CAM/Marlin hardware has not been exercised for the current Phase 3 command transport.
+
+- Controller Abstraction Layer (`US-01`):
+  - `src/controller_adapter.h` and `src/controller_adapter.cpp` define `IControllerAdapter`, `MarlinControllerAdapter` (`250000` bps, `M114`, `M400`, `G92`, `G28`, `P000`/`R000`, `M410`/`M112`, `M115`), and `GrblControllerAdapter` (`115200` bps, realtime `?`/`!`/`~`/`0x18`, `G4 P0`, `G10 L20 P1`, `$H`, `$X`, `$I`), plus `detectControllerTypeFromResponse()` and full `ControllerCapabilities`.
+  - Command acknowledgement (`ok`, `commandAcknowledged`) is tracked separately from physical motion completion (`motionComplete`, `motionState`: `Idle` vs `AcknowledgedMoving` / `Settling` / `Hold` / `Alarm`).
+  - `dev/mock-grbl.mjs` (`MockGrbl`) and `dev/mock-server.mjs` provide dual-controller simulation (`--controller=grbl|marlin`, `CNC_MOCK_CONTROLLER`, or live `POST /api/controller` switching).
+  - `www/lib/controller-adapter.js` drives capability-aware UI adaptation across Settings (`#controller-settings-panel`), Machine Bar (`www/machine-bar.js`), and Workbench (`www/preview.js`).
