@@ -25,6 +25,7 @@
 #include <freertos/task.h>
 #include "license_pubkey.h"
 #include "controller_adapter.h"
+#include "work_coordinates.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -52,6 +53,8 @@ constexpr const char *kWifiPrefsPassKey = "pass";
 constexpr const char *kMachinePrefsNamespace = "machine";
 constexpr const char *kControllerPrefsNamespace = "controller";
 constexpr const char *kControllerConfigPath = "/esp32-cnc/controller.json";
+constexpr const char *kWorkAreasPath = "/esp32-cnc/work-areas.json";
+constexpr size_t kMaxWorkAreas = 16;
 constexpr const char *kToolChangePrefsNamespace = "toolchange";
 constexpr const char *kRecoveryPrefsNamespace = "recovery";
 constexpr const char *kRecoveryPrefsActiveJobKey = "activeJob";
@@ -2574,6 +2577,11 @@ struct ControllerConfigState {
 };
 ControllerConfigState controllerConfigState;
 Preferences controllerPrefs;
+WcsSlot activeWcsSlot = WcsSlot::G54;
+WcsTable grblWcsTable;
+WorkOffsetMethod lastWorkOffsetMethod = WorkOffsetMethod::Auto;
+String lastFrameInvalidationReason;
+bool controllerResetFlag = false;
 
 uint32_t currentControllerBaudrate() {
   return controllerConfigState.activeBaudrate > 0 ? controllerConfigState.activeBaudrate : kMarlinBaudrate;
@@ -5050,6 +5058,9 @@ void invalidateMachineFrame(FrameInvalidationScope scope, FrameInvalidationReaso
       "job-quickstop", "jog-quickstop", "paused-manual-interruption",
       "machine-operation-failure", "controller-reset", "boot-interrupted-job", "jog-unconfirmed",
   };
+  lastFrameInvalidationReason = kFrameInvalidationReasonLabels[static_cast<uint8_t>(reason)];
+  controllerResetFlag = (reason == FrameInvalidationReason::ControllerReset ||
+                         reason == FrameInvalidationReason::BootInterruptedJob);
   logJobEvent(String("machine frame invalidated: scope=") +
               (scope == FrameInvalidationScope::Full ? "full" : "baseline") +
               " reason=" + kFrameInvalidationReasonLabels[static_cast<uint8_t>(reason)]);
@@ -5387,6 +5398,12 @@ bool parseM92Steps(const String &response, float &x, float &y, float &z) {
 
 void updatePositionFromMarlinResponse(const String &response) {
   if (controllerConfigState.activeType == ControllerType::Grbl) {
+    if (responseIndicatesGrblReset(response.c_str()) &&
+        (machineFrame.machineValid || machineFrame.workZeroValid)) {
+      invalidateMachineFrame(FrameInvalidationScope::Full, FrameInvalidationReason::ControllerReset);
+      stageTelemetryUpdates();
+      return;
+    }
     ControllerStatusReport report;
     if (activeControllerAdapter().parseStatus(response.c_str(), report, &controllerConfigState.lastWco)) {
       if (report.position.hasWco) {
@@ -5535,7 +5552,15 @@ String machineFrameJson() {
           ",\"mappedToMachine\":" + String(safeZMappedToMachine ? "true" : "false") +
           ",\"toolLengthReference\":\"active-work-zero\"";
   json += ",\"toolChangeParkMachineZ\":" + String(toolChangeSettings.parkMachineZ, 3) + "}";
-  json += "}";
+  json += ",\"activeWcs\":\"";
+  json += wcsSlotToCStr(activeWcsSlot);
+  json += "\",\"coordinateMethod\":\"";
+  json += workOffsetMethodToCStr(lastWorkOffsetMethod);
+  json += "\",\"controllerResetDetected\":";
+  json += controllerResetFlag ? "true" : "false";
+  json += ",\"invalidationReason\":\"";
+  json += jsonEscape(lastFrameInvalidationReason);
+  json += "\"}";
   return json;
 }
 
@@ -11425,6 +11450,8 @@ MachineOperationResult finalizeMachineOperation() {
     machineFrame.machineValid = machineFrame.homedX && machineFrame.homedY && machineFrame.homedZ;
 
     if (axes == "all") {
+      controllerResetFlag = false;
+      lastFrameInvalidationReason = "";
       if (controllerConfigState.activeType == ControllerType::Grbl) {
         if (operatorStopLatch == OperatorStopLatch::HomeRequired) {
           operatorStopLatch = OperatorStopLatch::None;
@@ -12144,7 +12171,8 @@ void handleGoToWorkZero() {
     return false;
   };
 
-  if (!sendChecked("M5") || !sendChecked("G21") || !sendChecked("G90") || !sendChecked("G54")) {
+  if (!sendChecked("M5") || !sendChecked("G21") || !sendChecked("G90") ||
+      !sendChecked(wcsSlotToCStr(activeWcsSlot))) {
     return;
   }
   if (safeMove) {
@@ -12238,24 +12266,54 @@ void handleRestoreWorkZero() {
     return false;
   };
 
-  if (!sendChecked("M5") || !sendChecked("G21") || !sendChecked("G90") ||
-      !sendChecked("M400") ||
-      !sendChecked("G53 G0 Z" + String(safeMachineZ, 3) + " F" + String(kGotoWorkZeroZFeed, 0)) ||
-      !sendChecked("M400") ||
-      !sendChecked("G53 G0 X" + String(machineX, 3) + " Y" + String(machineY, 3) +
-                   " F" + String(travelFeedMmMin, 0)) ||
-      !sendChecked("M400")) {
-    return;
+  if (controllerConfigState.activeType == ControllerType::Grbl) {
+    if (!sendChecked("M5") || !sendChecked("G21") || !sendChecked("G90") || !sendChecked("G4 P0")) {
+      return;
+    }
+    const std::string offsetCmd = buildSetCoordinateCommand(
+        ControllerType::Grbl, activeWcsSlot, WorkOffsetMethod::G10L2,
+        (axes == "x" || axes == "xy" || axes == "xyz"), machineX,
+        (axes == "y" || axes == "xy" || axes == "xyz"), machineY,
+        (axes == "z" || axes == "xyz"), machineZ);
+    if (!sendChecked(wcsSlotToCStr(activeWcsSlot)) ||
+        (offsetCmd.length() > 0 && !sendChecked(offsetCmd.c_str()))) {
+      return;
+    }
+    String qErr;
+    if (writeControllerRealtimeByte('?', ControllerCommandClass::OrdinarySync, 0, false, qErr)) {
+      const uint32_t start = millis();
+      String qResp;
+      while (millis() - start < 400) {
+        while (Serial.available() > 0) qResp += static_cast<char>(Serial.read());
+        if (qResp.indexOf('>') >= 0) break;
+        delay(1);
+      }
+      if (qResp.length() > 0) {
+        addMarlinLog("rx", false, qResp);
+        updatePositionFromMarlinResponse(qResp);
+        response = qResp;
+      }
+    }
+  } else {
+    if (!sendChecked("M5") || !sendChecked("G21") || !sendChecked("G90") ||
+        !sendChecked("M400") ||
+        !sendChecked("G53 G0 Z" + String(safeMachineZ, 3) + " F" + String(kGotoWorkZeroZFeed, 0)) ||
+        !sendChecked("M400") ||
+        !sendChecked("G53 G0 X" + String(machineX, 3) + " Y" + String(machineY, 3) +
+                     " F" + String(travelFeedMmMin, 0)) ||
+        !sendChecked("M400")) {
+      return;
+    }
+
+    if (moveToZ && (!sendChecked("G53 G0 Z" + String(machineZ, 3) + " F" +
+                                 String(kGotoWorkZeroZFeed, 0)) || !sendChecked("M400"))) return;
+
+    String zeroCommand = "G92";
+    if (axes == "x" || axes == "xy" || axes == "xyz") zeroCommand += " X0";
+    if (axes == "y" || axes == "xy" || axes == "xyz") zeroCommand += " Y0";
+    if (axes == "z" || axes == "xyz") zeroCommand += " Z0";
+    if (!sendChecked("G54") || !sendChecked(zeroCommand) || !sendChecked("M114")) return;
   }
-
-  if (moveToZ && (!sendChecked("G53 G0 Z" + String(machineZ, 3) + " F" +
-                               String(kGotoWorkZeroZFeed, 0)) || !sendChecked("M400"))) return;
-
-  String zeroCommand = "G92";
-  if (axes == "x" || axes == "xy" || axes == "xyz") zeroCommand += " X0";
-  if (axes == "y" || axes == "xy" || axes == "xyz") zeroCommand += " Y0";
-  if (axes == "z" || axes == "xyz") zeroCommand += " Z0";
-  if (!sendChecked("G54") || !sendChecked(zeroCommand) || !sendChecked("M114")) return;
 
   if (axes == "x" || axes == "xy" || axes == "xyz") machineFrame.workZeroMachineX = machineX;
   if (axes == "y" || axes == "xy" || axes == "xyz") machineFrame.workZeroMachineY = machineY;
@@ -12283,6 +12341,459 @@ void handleRestoreWorkZero() {
   json += "\",\"frame\":" + machineFrameJson();
   json += ",\"message\":\"Saved zero restored and activated.\"}";
   server.send(200, "application/json", json);
+}
+
+bool queryControllerPositionNow(String &outResp) {
+  if (controllerConfigState.activeType == ControllerType::Grbl) {
+    String qErr;
+    if (!writeControllerRealtimeByte('?', ControllerCommandClass::OrdinarySync, 0, false, qErr)) {
+      return false;
+    }
+    const uint32_t start = millis();
+    outResp = "";
+    while (millis() - start < 400) {
+      while (Serial.available() > 0) outResp += static_cast<char>(Serial.read());
+      if (outResp.indexOf('>') >= 0) break;
+      delay(1);
+    }
+    if (outResp.length() > 0) {
+      addMarlinLog("rx", false, outResp);
+      updatePositionFromMarlinResponse(outResp);
+    }
+    return outResp.indexOf('<') >= 0;
+  }
+  return sendMarlinControlCommand("M114", outResp);
+}
+
+void handleWcsGet() {
+  if (server.hasArg("refresh") && server.arg("refresh") == "1" &&
+      controllerConfigState.activeType == ControllerType::Grbl &&
+      !machineFrameControlBusy()) {
+    String resp;
+    if (sendMarlinControlCommand("$#", resp)) {
+      parseGrblParametersResponse(resp.c_str(), grblWcsTable);
+    }
+  }
+  const ControllerCapabilities caps = activeControllerCapabilities();
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["activeWcs"] = wcsSlotToCStr(activeWcsSlot);
+  doc["supportsWcs"] = caps.workCoordinateSystems;
+  doc["method"] = workOffsetMethodToCStr(lastWorkOffsetMethod);
+  JsonArray supported = doc["supportedWcs"].to<JsonArray>();
+  for (int i = 1; i <= 6; ++i) {
+    supported.add(wcsSlotToCStr(static_cast<WcsSlot>(i)));
+  }
+  JsonObject offsets = doc["offsets"].to<JsonObject>();
+  for (int i = 0; i < 6; ++i) {
+    JsonObject slotObj = offsets[wcsSlotToCStr(static_cast<WcsSlot>(i + 1))].to<JsonObject>();
+    slotObj["valid"] = grblWcsTable.slots[i].valid;
+    slotObj["x"] = grblWcsTable.slots[i].x;
+    slotObj["y"] = grblWcsTable.slots[i].y;
+    slotObj["z"] = grblWcsTable.slots[i].z;
+  }
+  JsonObject g92Obj = offsets["G92"].to<JsonObject>();
+  g92Obj["valid"] = grblWcsTable.g92.valid;
+  g92Obj["x"] = grblWcsTable.g92.x;
+  g92Obj["y"] = grblWcsTable.g92.y;
+  g92Obj["z"] = grblWcsTable.g92.z;
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
+void handleWcsSelect() {
+  if (machineFrameControlBusy()) {
+    sendJsonError(409, "WCS selection requires idle controller transport");
+    return;
+  }
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON body");
+    return;
+  }
+  WcsSlot slot = WcsSlot::G54;
+  const char *wcsRaw = doc["wcs"] | "";
+  if (!parseWcsSlot(wcsRaw, slot)) {
+    sendJsonError(400, "wcs must be G54, G55, G56, G57, G58, or G59");
+    return;
+  }
+  const ControllerCapabilities caps = activeControllerCapabilities();
+  if (!caps.workCoordinateSystems && slot != WcsSlot::G54) {
+    sendJsonError(400, "active controller only supports G54");
+    return;
+  }
+  String resp;
+  if (!sendMarlinControlCommand(wcsSlotToCStr(slot), resp)) {
+    sendJsonError(502, "Controller rejected WCS selection: " + resp);
+    return;
+  }
+  activeWcsSlot = slot;
+  String posResp;
+  queryControllerPositionNow(posResp);
+  ++machineFrame.revision;
+  machineFrame.updatedAtMs = millis();
+  touchPositionStatus();
+  stageTelemetryUpdates();
+  server.send(200, "application/json",
+              String("{\"ok\":true,\"activeWcs\":\"") + wcsSlotToCStr(activeWcsSlot) +
+                  "\",\"frame\":" + machineFrameJson() + "}");
+}
+
+void handleSetWorkCoordinate() {
+  if (operatorStopLatchBlocksMotion()) {
+    sendJsonError(409, "Stop is latched. Return to controls to continue.");
+    return;
+  }
+  if (machineFrameControlBusy()) {
+    sendJsonError(409, "setting work coordinate requires idle controller transport");
+    return;
+  }
+  const bool homedFrame = machineFrame.machineValid && machineFrame.absoluteFromHome &&
+      machineFrame.homedX && machineFrame.homedY && machineFrame.homedZ;
+  if (!homedFrame && !machineFrame.manualWorkFrameValid) {
+    sendJsonError(409, "Home All or a confirmed manual work frame is required before setting coordinates");
+    return;
+  }
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON body");
+    return;
+  }
+  const bool hasX = doc["x"].is<float>() || doc["x"].is<int>();
+  const bool hasY = doc["y"].is<float>() || doc["y"].is<int>();
+  const bool hasZ = doc["z"].is<float>() || doc["z"].is<int>();
+  if (!hasX && !hasY && !hasZ) {
+    sendJsonError(400, "at least one coordinate (x, y, or z) is required");
+    return;
+  }
+  const float xVal = hasX ? doc["x"].as<float>() : 0.0f;
+  const float yVal = hasY ? doc["y"].as<float>() : 0.0f;
+  const float zVal = hasZ ? doc["z"].as<float>() : 0.0f;
+  WcsSlot targetSlot = activeWcsSlot;
+  if (doc["wcs"].is<const char *>()) {
+    if (!parseWcsSlot(doc["wcs"].as<const char *>(), targetSlot)) {
+      sendJsonError(400, "invalid wcs slot");
+      return;
+    }
+  }
+  WorkOffsetMethod method = doc["method"].is<const char *>()
+                                ? parseWorkOffsetMethod(doc["method"].as<const char *>())
+                                : WorkOffsetMethod::Auto;
+  const ControllerType ctrlType = controllerConfigState.activeType;
+  const std::string cmd = buildSetCoordinateCommand(ctrlType, targetSlot, method, hasX, xVal, hasY, yVal, hasZ, zVal);
+  if (cmd.empty()) {
+    sendJsonError(400, "unable to build coordinate command");
+    return;
+  }
+  String resp;
+  const char *waitCmd = (ctrlType == ControllerType::Grbl) ? "G4 P0" : "M400";
+  if (!sendMarlinControlCommand(waitCmd, resp) ||
+      !sendMarlinControlCommand(cmd.c_str(), resp)) {
+    sendJsonError(502, "Controller rejected coordinate command: " + resp);
+    return;
+  }
+  String posResp;
+  queryControllerPositionNow(posResp);
+  activeWcsSlot = targetSlot;
+  lastWorkOffsetMethod = (ctrlType == ControllerType::Grbl && method == WorkOffsetMethod::Auto)
+                             ? WorkOffsetMethod::G10L20
+                             : (ctrlType == ControllerType::Marlin ? WorkOffsetMethod::G92 : method);
+  machineFrame.workZeroValid = true;
+  if (homedFrame && ctrlType == ControllerType::Marlin) {
+    if (hasX) machineFrame.workZeroMachineX = machineFrame.machineX - xVal;
+    if (hasY) machineFrame.workZeroMachineY = machineFrame.machineY - yVal;
+    if (hasZ) machineFrame.workZeroMachineZ = machineFrame.machineZ - zVal;
+  }
+  machineFrame.updatedAtMs = millis();
+  ++machineFrame.revision;
+  touchPositionStatus();
+  stageTelemetryUpdates();
+  String out = "{\"ok\":true,\"command\":\"";
+  out += jsonEscape(cmd.c_str());
+  out += "\",\"activeWcs\":\"";
+  out += wcsSlotToCStr(activeWcsSlot);
+  out += "\",\"method\":\"";
+  out += workOffsetMethodToCStr(lastWorkOffsetMethod);
+  out += "\",\"frame\":";
+  out += machineFrameJson();
+  out += "}";
+  server.send(200, "application/json", out);
+}
+
+bool loadWorkAreasJson(JsonDocument &doc) {
+  doc.clear();
+  if (!sdMounted || !SD_MMC.exists(kWorkAreasPath)) {
+    doc["version"] = 1;
+    doc["areas"].to<JsonArray>();
+    return true;
+  }
+  File file = SD_MMC.open(kWorkAreasPath, FILE_READ);
+  if (!file) return false;
+  DeserializationError err = deserializeJson(doc, file);
+  file.close();
+  if (err != DeserializationError::Ok || !doc["areas"].is<JsonArray>()) {
+    doc.clear();
+    doc["version"] = 1;
+    doc["areas"].to<JsonArray>();
+  }
+  return true;
+}
+
+bool saveWorkAreasJson(JsonDocument &doc) {
+  if (!sdMounted) return false;
+  if (!SD_MMC.exists("/esp32-cnc")) SD_MMC.mkdir("/esp32-cnc");
+  const String tmpPath = String(kWorkAreasPath) + ".tmp";
+  File file = SD_MMC.open(tmpPath, FILE_WRITE);
+  if (!file) return false;
+  serializeJson(doc, file);
+  file.close();
+  if (SD_MMC.exists(kWorkAreasPath)) SD_MMC.remove(kWorkAreasPath);
+  return SD_MMC.rename(tmpPath, kWorkAreasPath);
+}
+
+void annotateWorkAreaTrust(JsonObject areaObj) {
+  WorkAreaTrustInput in;
+  in.frameTrusted = machineFrame.machineValid && machineFrame.absoluteFromHome &&
+      machineFrame.homedX && machineFrame.homedY && machineFrame.homedZ;
+  in.frameAbsoluteFromHome = machineFrame.absoluteFromHome;
+  in.frameWorkZeroValid = machineFrame.workZeroValid;
+  in.controllerReset = controllerResetFlag;
+  in.frameHomingEpoch = machineFrame.homingEpoch;
+  in.frameHomingSessionId = machineFrame.homingSessionId.c_str();
+  in.frameBootSessionId = bootSessionId.c_str();
+  in.savedHomingEpoch = areaObj["homingEpoch"] | 0U;
+  in.savedHomingSessionId = areaObj["homingSessionId"] | "";
+  in.savedBootSessionId = areaObj["bootSessionId"] | "";
+  in.method = parseWorkOffsetMethod(areaObj["method"] | "auto");
+  in.hasMachineCoords = areaObj["machineX"].is<float>() && areaObj["machineY"].is<float>();
+
+  WorkAreaTrustResult res = evaluateWorkCoordinateTrust(in);
+  JsonObject trust = areaObj["trust"].to<JsonObject>();
+  trust["trusted"] = res.trusted;
+  trust["canRestore"] = res.canRestore;
+  trust["status"] = workCoordTrustStatusToCStr(res.status);
+  trust["reason"] = res.reason.c_str();
+}
+
+void handleWorkAreasList() {
+  JsonDocument doc;
+  loadWorkAreasJson(doc);
+  JsonArray areas = doc["areas"].as<JsonArray>();
+  for (JsonObject area : areas) {
+    annotateWorkAreaTrust(area);
+  }
+  doc["ok"] = true;
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
+void handleWorkAreasSave() {
+  if (!sdMounted) {
+    sendJsonError(503, "SD card is required to store named work areas");
+    return;
+  }
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument reqDoc;
+  if (deserializeJson(reqDoc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON body");
+    return;
+  }
+  String name = reqDoc["name"] | "";
+  name.trim();
+  if (name.length() == 0 || name.length() > 48) {
+    sendJsonError(400, "name must be 1..48 characters");
+    return;
+  }
+  WcsSlot slot = activeWcsSlot;
+  if (reqDoc["wcs"].is<const char *>()) {
+    if (!parseWcsSlot(reqDoc["wcs"].as<const char *>(), slot)) {
+      sendJsonError(400, "invalid wcs slot");
+      return;
+    }
+  }
+  const bool hasExplicitCoords = reqDoc["machineX"].is<float>() && reqDoc["machineY"].is<float>();
+  if (!hasExplicitCoords && (!machineFrame.workZeroValid || !machineFrame.absoluteFromHome)) {
+    sendJsonError(409, "Home All and an active work zero are required to save current area");
+    return;
+  }
+  const float mx = hasExplicitCoords ? reqDoc["machineX"].as<float>() : machineFrame.workZeroMachineX;
+  const float my = hasExplicitCoords ? reqDoc["machineY"].as<float>() : machineFrame.workZeroMachineY;
+  const float mz = reqDoc["machineZ"].is<float>() ? reqDoc["machineZ"].as<float>() : machineFrame.workZeroMachineZ;
+
+  JsonDocument storeDoc;
+  loadWorkAreasJson(storeDoc);
+  JsonArray areas = storeDoc["areas"].as<JsonArray>();
+  String id = reqDoc["id"] | "";
+  id.trim();
+  if (id.length() == 0) {
+    char idBuf[24];
+    snprintf(idBuf, sizeof(idBuf), "wa-%08lx", static_cast<unsigned long>(esp_random()));
+    id = idBuf;
+  }
+
+  JsonObject target;
+  for (JsonObject existing : areas) {
+    if (String(existing["id"] | "") == id) {
+      target = existing;
+      break;
+    }
+  }
+  if (target.isNull()) {
+    if (areas.size() >= kMaxWorkAreas) {
+      sendJsonError(409, "maximum number of saved work areas reached");
+      return;
+    }
+    target = areas.add<JsonObject>();
+    target["id"] = id;
+  }
+  target["name"] = name;
+  target["wcs"] = wcsSlotToCStr(slot);
+  target["method"] = workOffsetMethodToCStr(
+      reqDoc["method"].is<const char *>() ? parseWorkOffsetMethod(reqDoc["method"].as<const char *>())
+                                          : lastWorkOffsetMethod);
+  target["machineX"] = mx;
+  target["machineY"] = my;
+  target["machineZ"] = mz;
+  target["notes"] = reqDoc["notes"] | "";
+  target["homingEpoch"] = machineFrame.homingEpoch;
+  target["homingSessionId"] = machineFrame.homingSessionId;
+  target["bootSessionId"] = bootSessionId;
+  target["updatedAtMs"] = millis();
+
+  if (!saveWorkAreasJson(storeDoc)) {
+    sendJsonError(500, "failed to persist work areas to SD");
+    return;
+  }
+  annotateWorkAreaTrust(target);
+  JsonDocument respDoc;
+  respDoc["ok"] = true;
+  respDoc["area"] = target;
+  String out;
+  serializeJson(respDoc, out);
+  server.send(200, "application/json", out);
+}
+
+void handleWorkAreasDelete() {
+  if (!sdMounted) {
+    sendJsonError(503, "SD card is required");
+    return;
+  }
+  String id = server.hasArg("id") ? server.arg("id") : "";
+  if (id.length() == 0 && server.hasArg("plain")) {
+    id = extractJsonString(server.arg("plain"), "id");
+  }
+  id.trim();
+  if (id.length() == 0) {
+    sendJsonError(400, "work area id is required");
+    return;
+  }
+  JsonDocument storeDoc;
+  loadWorkAreasJson(storeDoc);
+  JsonArray areas = storeDoc["areas"].as<JsonArray>();
+  bool removed = false;
+  for (size_t i = 0; i < areas.size(); ++i) {
+    if (String(areas[i]["id"] | "") == id) {
+      areas.remove(i);
+      removed = true;
+      break;
+    }
+  }
+  if (!removed) {
+    sendJsonError(404, "work area not found");
+    return;
+  }
+  if (!saveWorkAreasJson(storeDoc)) {
+    sendJsonError(500, "failed to persist work areas to SD");
+    return;
+  }
+  server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void handleWorkAreasActivate() {
+  if (operatorStopLatchBlocksMotion() || machineFrameControlBusy()) {
+    sendJsonError(409, "activating a work area requires idle controller transport");
+    return;
+  }
+  if (!machineFrame.machineValid || !machineFrame.absoluteFromHome ||
+      !machineFrame.homedX || !machineFrame.homedY || !machineFrame.homedZ) {
+    sendJsonError(409, "Home All is required before activating a saved work area");
+    return;
+  }
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  const String id = extractJsonString(server.arg("plain"), "id");
+  JsonDocument storeDoc;
+  loadWorkAreasJson(storeDoc);
+  JsonArray areas = storeDoc["areas"].as<JsonArray>();
+  JsonObject found;
+  for (JsonObject a : areas) {
+    if (String(a["id"] | "") == id) {
+      found = a;
+      break;
+    }
+  }
+  if (found.isNull()) {
+    sendJsonError(404, "work area not found");
+    return;
+  }
+  WcsSlot slot = WcsSlot::G54;
+  parseWcsSlot(found["wcs"] | "G54", slot);
+  const float mx = found["machineX"] | 0.0f;
+  const float my = found["machineY"] | 0.0f;
+  const float mz = found["machineZ"] | 0.0f;
+
+  String resp;
+  if (controllerConfigState.activeType == ControllerType::Grbl) {
+    const std::string offsetCmd = buildSetCoordinateCommand(
+        ControllerType::Grbl, slot, WorkOffsetMethod::G10L2, true, mx, true, my, true, mz);
+    if (!sendMarlinControlCommand("G4 P0", resp) ||
+        !sendMarlinControlCommand(wcsSlotToCStr(slot), resp) ||
+        !sendMarlinControlCommand(offsetCmd.c_str(), resp)) {
+      sendJsonError(502, "Controller rejected work area activation: " + resp);
+      return;
+    }
+  } else {
+    if (!sendMarlinControlCommand("M5", resp) ||
+        !sendMarlinControlCommand("M400", resp) ||
+        !sendMarlinControlCommand("G53 G0 Z" + String(machineZMax(), 3) + " F" + String(kGotoWorkZeroZFeed, 0), resp) ||
+        !sendMarlinControlCommand("M400", resp) ||
+        !sendMarlinControlCommand("G53 G0 X" + String(mx, 3) + " Y" + String(my, 3) + " F" + String(kDefaultTravelFeed, 0), resp) ||
+        !sendMarlinControlCommand("M400", resp) ||
+        !sendMarlinControlCommand("G54", resp) ||
+        !sendMarlinControlCommand("G92 X0 Y0", resp)) {
+      sendJsonError(502, "Marlin rejected work area activation: " + resp);
+      return;
+    }
+  }
+  activeWcsSlot = slot;
+  machineFrame.workZeroMachineX = mx;
+  machineFrame.workZeroMachineY = my;
+  machineFrame.workZeroMachineZ = mz;
+  machineFrame.workZeroValid = true;
+  machineFrame.updatedAtMs = millis();
+  ++machineFrame.revision;
+  queryControllerPositionNow(resp);
+  touchPositionStatus();
+  stageTelemetryUpdates();
+
+  server.send(200, "application/json",
+              String("{\"ok\":true,\"activeWcs\":\"") + wcsSlotToCStr(activeWcsSlot) +
+                  "\",\"frame\":" + machineFrameJson() + "}");
 }
 
 void handleUpdatePage() {
@@ -12781,6 +13292,13 @@ void startHttpServer() {
   operatorRoute("/api/work-zero/set-z", HTTP_POST, handleSetZZero);
   operatorRoute("/api/work-zero/touch-plate", HTTP_POST, handleTouchPlateZZero);
   operatorRoute("/api/work-zero/restore", HTTP_POST, handleRestoreWorkZero);
+  httpRoute("/api/wcs", HTTP_GET, handleWcsGet);
+  operatorRoute("/api/wcs/select", HTTP_POST, handleWcsSelect);
+  operatorRoute("/api/work-zero/set-coordinate", HTTP_POST, handleSetWorkCoordinate);
+  httpRoute("/api/work-areas", HTTP_GET, handleWorkAreasList);
+  operatorRoute("/api/work-areas", HTTP_POST, handleWorkAreasSave);
+  operatorRoute("/api/work-areas", HTTP_DELETE, handleWorkAreasDelete);
+  operatorRoute("/api/work-areas/activate", HTTP_POST, handleWorkAreasActivate);
   httpRoute("/update", HTTP_GET, handleUpdatePage);
   server.on("/api/update", HTTP_POST,
             []() { logHttpRequest(); if (!operatorClaimRequiredSetting || requireOperatorControl()) handleUpdateComplete(); },

@@ -2284,9 +2284,10 @@
 
   function renderPositionReadouts() {
     const machine = STATE.frame?.machine;
+    const wcsTag = STATE.controller?.type === 'grbl' && STATE.frame?.activeWcs ? `${STATE.frame.activeWcs} ` : '';
     const text = machine
-      ? `M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)} | W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`
-      : `W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
+      ? `M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)} | ${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`
+      : `${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
     ['mb-xyz', 'mb-drawer-xyz'].forEach((id) => {
       const item = el(id);
       if (item && item.textContent !== text) item.textContent = text;

@@ -14,6 +14,13 @@ import {
   SUPPORTED_CONTROLLERS,
   normalizeControllerType,
 } from '../www/lib/controller-adapter.js';
+import {
+  WCS_SLOTS,
+  evaluateWorkAreaTrust,
+  normalizeWcsSlot,
+  normalizeWorkOffsetMethod,
+  wcsSlotToPNumber,
+} from '../www/lib/work-coordinates.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -117,6 +124,8 @@ function syncMockFrame(env) {
   env.frame.positionValid = true;
   env.frame.machine = { ...backend.machinePosition };
   env.frame.work = { ...backend.position };
+  env.frame.activeWcs = env.wcs?.activeWcs || 'G54';
+  env.frame.coordinateMethod = env.wcs?.lastMethod || 'auto';
   updateMockSafeZ(env);
   env.frame.revision += 1;
 }
@@ -183,11 +192,13 @@ export async function createMockEnvironment(options = {}) {
     motionComplete: true,
   };
   const activeBackend = () => (controller.activeType === 'grbl' ? grbl : marlin);
+  const wcs = { activeWcs: 'G54', lastMethod: 'auto' };
   const frame = {
     machine: null, work: { ...activeBackend().position }, positionValid: true, workZeroMachine: null,
     homedAxes: { x: false, y: false, z: false }, homingEpoch: 0, homingSessionId: '',
     bootSessionId: `mock-boot-${Date.now()}`, absoluteFromHome: false, manualWorkFrameValid: false,
     workZeroValid: false, frameMode: 'untrusted', homeReference: null, revision: 0, zeroRevision: 0, trusted: false,
+    activeWcs: 'G54', coordinateMethod: 'auto', controllerResetDetected: false, invalidationReason: '',
   };
   const toolChangeSettings = { ...DEFAULT_TOOL_CHANGE_SETTINGS };
   const bootstrapEnv = { frame, marlin: activeBackend(), toolChangeSettings };
@@ -231,7 +242,7 @@ export async function createMockEnvironment(options = {}) {
   };
   return {
     projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, grbl, controller, activeBackend,
-    runner, frame, jog, device, marlinLog,
+    wcs, runner, frame, jog, device, marlinLog,
     toolChangeSettings, recoveryCheckpoint, operator, license, startedAt: Date.now(),
   };
 }
@@ -911,6 +922,16 @@ export async function createMockServer(options = {}) {
           return json(res, 400, { ok: false, error: result.error || result.response, response: result.response, controllerState: 'connected' });
         }
         if (env.controller.activeType === 'grbl') {
+          if (command === '\x18' && (env.frame.trusted || env.frame.workZeroValid)) {
+            env.frame.trusted = false;
+            env.frame.workZeroValid = false;
+            env.frame.absoluteFromHome = false;
+            env.frame.controllerResetDetected = true;
+            env.frame.invalidationReason = 'controller-reset';
+            env.frame.frameMode = 'untrusted';
+            env.frame.revision += 1;
+            triggerStateSliceChange('machine', mockMachineSlice());
+          }
           env.controller.commandAcknowledged = Boolean(backend.commandAcknowledged);
           env.controller.motionComplete = Boolean(backend.motionComplete);
           env.controller.motionState = String(backend.status || 'Idle').split(':')[0].toLowerCase();
@@ -1028,11 +1049,12 @@ export async function createMockServer(options = {}) {
         if (safeMove) {
           env.runner.assertSafeZ(safeZ);
         }
-        const commands = ['M5', 'G21', 'G90', 'G54'];
+        const backend = env.activeBackend();
+        const commands = ['M5', 'G21', 'G90', env.wcs?.activeWcs || 'G54'];
         if (safeMove) commands.push(`G0 Z${safeZ.toFixed(3)} F400`);
         commands.push(`G0${axes.includes('x') ? ' X0' : ''}${axes.includes('y') ? ' Y0' : ''} F3000`, 'G90');
         for (const command of commands) {
-          const result = env.marlin.execute(command, { priority: true });
+          const result = backend.execute(command, { priority: true });
           if (!result.ok) return json(res, 502, result);
         }
         syncMockFrame(env);
@@ -1271,7 +1293,9 @@ export async function createMockServer(options = {}) {
         const travelFeed = Number(body.travelFeedMmMin ?? 3000);
         const axes = String(body.axes || 'xy').toLowerCase();
         const moveToZ = body.moveToZ === true;
-        const machine = env.marlin.machine;
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        const machine = backend.machine;
         if (!Number.isFinite(machineX) || !Number.isFinite(machineY) || machineX < machine.xMin || machineX > machine.xMax || machineY < machine.yMin || machineY > machine.yMax) {
           throw new Error('saved work-zero XY is outside configured machine limits');
         }
@@ -1279,28 +1303,227 @@ export async function createMockServer(options = {}) {
         if (!['x', 'y', 'z', 'xy', 'xyz'].includes(axes)) throw new Error('axes must be x, y, z, xy, or xyz');
         if (moveToZ && (!Number.isFinite(machineZ) || machineZ < machine.zMin || machineZ > machine.zMax)) throw new Error('saved zero Z is outside configured machine limits');
         if (moveToZ && machineZ > safeMachineZ) throw new Error('saved zero Z cannot be above Safe machine Z');
-        const commands = [
-          'M5', 'G21', 'G90', 'M400', `G53 G0 Z${safeMachineZ.toFixed(3)} F400`, 'M400',
-          `G53 G0 X${machineX.toFixed(3)} Y${machineY.toFixed(3)} F${travelFeed.toFixed(0)}`,
-          'M400',
-        ];
-        if (moveToZ) commands.push(`G53 G0 Z${machineZ.toFixed(3)} F400`, 'M400');
-        const zeroWords = [
-          ['x', 'xy', 'xyz'].includes(axes) ? 'X0' : '',
-          ['y', 'xy', 'xyz'].includes(axes) ? 'Y0' : '',
-          ['z', 'xyz'].includes(axes) ? 'Z0' : '',
-        ].filter(Boolean).join(' ');
-        commands.push('G54', `G92 ${zeroWords}`, 'M114');
         let last;
-        for (const command of commands) {
-          last = env.marlin.execute(command, { priority: true, allowMachineCoordinates: true });
-          if (!last.ok) return json(res, 502, last);
+        if (isGrbl) {
+          const pNum = wcsSlotToPNumber(env.wcs.activeWcs);
+          const words = [
+            ['x', 'xy', 'xyz'].includes(axes) ? `X${machineX.toFixed(3)}` : '',
+            ['y', 'xy', 'xyz'].includes(axes) ? `Y${machineY.toFixed(3)}` : '',
+            ['z', 'xyz'].includes(axes) ? `Z${(Number.isFinite(machineZ) ? machineZ : 0).toFixed(3)}` : '',
+          ].filter(Boolean).join(' ');
+          for (const command of ['M5', 'G21', 'G90', 'G4 P0', env.wcs.activeWcs, `G10 L2 P${pNum} ${words}`, '?']) {
+            last = backend.execute(command, { priority: true });
+            if (!last.ok) return json(res, 502, last);
+          }
+        } else {
+          const commands = [
+            'M5', 'G21', 'G90', 'M400', `G53 G0 Z${safeMachineZ.toFixed(3)} F400`, 'M400',
+            `G53 G0 X${machineX.toFixed(3)} Y${machineY.toFixed(3)} F${travelFeed.toFixed(0)}`,
+            'M400',
+          ];
+          if (moveToZ) commands.push(`G53 G0 Z${machineZ.toFixed(3)} F400`, 'M400');
+          const zeroWords = [
+            ['x', 'xy', 'xyz'].includes(axes) ? 'X0' : '',
+            ['y', 'xy', 'xyz'].includes(axes) ? 'Y0' : '',
+            ['z', 'xyz'].includes(axes) ? 'Z0' : '',
+          ].filter(Boolean).join(' ');
+          commands.push('G54', `G92 ${zeroWords}`, 'M114');
+          for (const command of commands) {
+            last = backend.execute(command, { priority: true, allowMachineCoordinates: true });
+            if (!last.ok) return json(res, 502, last);
+          }
         }
+        if (['x', 'xy', 'xyz'].includes(axes)) env.frame.workZeroMachine = { ...(env.frame.workZeroMachine || { x: 0, y: 0, z: 0 }), x: machineX };
+        if (['y', 'xy', 'xyz'].includes(axes)) env.frame.workZeroMachine = { ...(env.frame.workZeroMachine || { x: 0, y: 0, z: 0 }), y: machineY };
+        if (['z', 'xyz'].includes(axes) && Number.isFinite(machineZ)) env.frame.workZeroMachine = { ...(env.frame.workZeroMachine || { x: 0, y: 0, z: 0 }), z: machineZ };
+        env.frame.workZeroValid = true;
         syncMockFrame(env);
         return json(res, 200, {
           ok: true, machineX, machineY, machineZ: moveToZ ? machineZ : null, axes, moveToZ, safeMachineZ,
-          response: last.response, frame: env.machineFrame, message: 'Saved zero restored and activated.',
+          response: last.response, frame: env.frame, message: 'Saved zero restored and activated.',
         });
+      }
+      if (req.method === 'GET' && pathname === '/api/wcs') {
+        const isGrbl = env.controller.activeType === 'grbl';
+        if (isGrbl && url.searchParams.get('refresh') === '1') {
+          env.grbl.execute('$#');
+        }
+        const offsets = {};
+        for (const slot of WCS_SLOTS) {
+          const entry = isGrbl ? env.grbl.wcsOffsets[slot] : (slot === 'G54' ? (env.frame.workZeroMachine || { x: 0, y: 0, z: 0 }) : { x: 0, y: 0, z: 0 });
+          offsets[slot] = { valid: isGrbl || slot === 'G54', x: entry.x, y: entry.y, z: entry.z };
+        }
+        const g92 = isGrbl ? env.grbl.g92Offset : env.marlin.g92Offset;
+        offsets.G92 = { valid: true, x: g92.x, y: g92.y, z: g92.z };
+        return json(res, 200, {
+          ok: true,
+          activeWcs: env.wcs.activeWcs,
+          supportsWcs: isGrbl,
+          method: env.wcs.lastMethod,
+          supportedWcs: [...WCS_SLOTS],
+          offsets,
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/wcs/select') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'WCS selection requires idle controller transport' });
+        }
+        const body = await readJson(req);
+        const rawWcs = String(body.wcs || '').trim().toUpperCase();
+        if (!WCS_SLOTS.includes(rawWcs)) {
+          return json(res, 400, { ok: false, error: 'wcs must be G54, G55, G56, G57, G58, or G59' });
+        }
+        const isGrbl = env.controller.activeType === 'grbl';
+        if (!isGrbl && rawWcs !== 'G54') {
+          return json(res, 400, { ok: false, error: 'active controller only supports G54' });
+        }
+        const backend = env.activeBackend();
+        backend.execute(rawWcs);
+        backend.execute(isGrbl ? '?' : 'M114');
+        env.wcs.activeWcs = rawWcs;
+        if (isGrbl) {
+          env.frame.workZeroMachine = { ...env.grbl.wco };
+        }
+        syncMockFrame(env);
+        triggerStateSliceChange('machine', mockMachineSlice());
+        return json(res, 200, { ok: true, activeWcs: env.wcs.activeWcs, frame: env.frame });
+      }
+      if (req.method === 'POST' && pathname === '/api/work-zero/set-coordinate') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'setting work coordinate requires idle controller transport' });
+        }
+        if (!env.frame.trusted && !env.frame.manualWorkFrameValid) {
+          return json(res, 409, { ok: false, error: 'Home All or a confirmed manual work frame is required before setting coordinates' });
+        }
+        const body = await readJson(req);
+        const hasX = Number.isFinite(Number(body.x)) && body.x !== '' && body.x !== null;
+        const hasY = Number.isFinite(Number(body.y)) && body.y !== '' && body.y !== null;
+        const hasZ = Number.isFinite(Number(body.z)) && body.z !== '' && body.z !== null;
+        if (!hasX && !hasY && !hasZ) {
+          return json(res, 400, { ok: false, error: 'at least one coordinate (x, y, or z) is required' });
+        }
+        const slot = normalizeWcsSlot(body.wcs || env.wcs.activeWcs);
+        const method = normalizeWorkOffsetMethod(body.method || 'auto');
+        const isGrbl = env.controller.activeType === 'grbl';
+        const args = [
+          hasX ? `X${Number(body.x).toFixed(3)}` : '',
+          hasY ? `Y${Number(body.y).toFixed(3)}` : '',
+          hasZ ? `Z${Number(body.z).toFixed(3)}` : '',
+        ].filter(Boolean).join(' ');
+        const cmd = isGrbl
+          ? (method === 'g92' ? `G92 ${args}` : `G10 L${method === 'g10_l2' ? 2 : 20} P${wcsSlotToPNumber(slot)} ${args}`)
+          : `G92 ${args}`;
+        const backend = env.activeBackend();
+        backend.execute(isGrbl ? 'G4 P0' : 'M400');
+        const resCmd = backend.execute(cmd);
+        if (!resCmd.ok) return json(res, 502, resCmd);
+        backend.execute(isGrbl ? '?' : 'M114');
+        env.wcs.activeWcs = slot;
+        env.wcs.lastMethod = isGrbl ? (method === 'auto' ? 'g10_l20' : method) : 'g92';
+        env.frame.workZeroValid = true;
+        if (env.frame.absoluteFromHome) {
+          if (isGrbl) {
+            env.frame.workZeroMachine = { ...env.grbl.wco };
+          } else {
+            env.frame.workZeroMachine ||= { ...backend.machinePosition };
+            if (hasX) env.frame.workZeroMachine.x = backend.machinePosition.x - Number(body.x);
+            if (hasY) env.frame.workZeroMachine.y = backend.machinePosition.y - Number(body.y);
+            if (hasZ) env.frame.workZeroMachine.z = backend.machinePosition.z - Number(body.z);
+          }
+        }
+        syncMockFrame(env);
+        triggerStateSliceChange('machine', mockMachineSlice());
+        return json(res, 200, { ok: true, command: cmd, activeWcs: env.wcs.activeWcs, method: env.wcs.lastMethod, frame: env.frame });
+      }
+      if (req.method === 'GET' && pathname === '/api/work-areas') {
+        let store = { version: 1, areas: [] };
+        try { store = JSON.parse(await env.sd.readText('/esp32-cnc/work-areas.json')); } catch {}
+        const areas = (Array.isArray(store.areas) ? store.areas : []).map((area) => ({
+          ...area,
+          trust: evaluateWorkAreaTrust(area, env.frame, env.controller),
+        }));
+        return json(res, 200, { ok: true, version: 1, areas });
+      }
+      if (req.method === 'POST' && pathname === '/api/work-areas') {
+        const body = await readJson(req);
+        const name = String(body.name || '').trim();
+        if (!name || name.length > 48) return json(res, 400, { ok: false, error: 'name must be 1..48 characters' });
+        const hasExplicit = Number.isFinite(Number(body.machineX)) && Number.isFinite(Number(body.machineY));
+        if (!hasExplicit && (!env.frame.workZeroValid || !env.frame.absoluteFromHome)) {
+          return json(res, 409, { ok: false, error: 'Home All and an active work zero are required to save current area' });
+        }
+        let store = { version: 1, areas: [] };
+        try { store = JSON.parse(await env.sd.readText('/esp32-cnc/work-areas.json')); } catch {}
+        store.areas ||= [];
+        const id = String(body.id || '').trim() || `wa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const entry = {
+          id,
+          name,
+          wcs: normalizeWcsSlot(body.wcs || env.wcs.activeWcs),
+          method: normalizeWorkOffsetMethod(body.method || env.wcs.lastMethod),
+          machineX: hasExplicit ? Number(body.machineX) : Number(env.frame.workZeroMachine.x),
+          machineY: hasExplicit ? Number(body.machineY) : Number(env.frame.workZeroMachine.y),
+          machineZ: Number.isFinite(Number(body.machineZ)) ? Number(body.machineZ) : Number(env.frame.workZeroMachine?.z ?? 0),
+          notes: String(body.notes || ''),
+          homingEpoch: env.frame.homingEpoch,
+          homingSessionId: env.frame.homingSessionId,
+          bootSessionId: env.frame.bootSessionId,
+          updatedAtMs: Date.now() - env.startedAt,
+        };
+        const idx = store.areas.findIndex((a) => a.id === id);
+        if (idx >= 0) store.areas[idx] = entry;
+        else store.areas.push(entry);
+        await env.sd.mkdir('/esp32-cnc').catch(() => {});
+        await env.sd.writeText('/esp32-cnc/work-areas.json', JSON.stringify(store, null, 2), { overwrite: true });
+        return json(res, 200, { ok: true, area: { ...entry, trust: evaluateWorkAreaTrust(entry, env.frame, env.controller) } });
+      }
+      if (req.method === 'DELETE' && pathname === '/api/work-areas') {
+        const body = req.headers['content-length'] ? await readJson(req).catch(() => ({})) : {};
+        const id = String(url.searchParams.get('id') || body.id || '').trim();
+        if (!id) return json(res, 400, { ok: false, error: 'work area id is required' });
+        let store = { version: 1, areas: [] };
+        try { store = JSON.parse(await env.sd.readText('/esp32-cnc/work-areas.json')); } catch {}
+        const next = (store.areas || []).filter((a) => a.id !== id);
+        if (next.length === (store.areas || []).length) return json(res, 404, { ok: false, error: 'work area not found' });
+        await env.sd.writeText('/esp32-cnc/work-areas.json', JSON.stringify({ version: 1, areas: next }, null, 2), { overwrite: true });
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && pathname === '/api/work-areas/activate') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'activating a work area requires idle controller transport' });
+        }
+        if (!env.frame.trusted || !env.frame.absoluteFromHome) {
+          return json(res, 409, { ok: false, error: 'Home All is required before activating a saved work area' });
+        }
+        const body = await readJson(req);
+        const id = String(body.id || '').trim();
+        let store = { version: 1, areas: [] };
+        try { store = JSON.parse(await env.sd.readText('/esp32-cnc/work-areas.json')); } catch {}
+        const found = (store.areas || []).find((a) => a.id === id);
+        if (!found) return json(res, 404, { ok: false, error: 'work area not found' });
+        const slot = normalizeWcsSlot(found.wcs);
+        const backend = env.activeBackend();
+        const isGrbl = env.controller.activeType === 'grbl';
+        if (isGrbl) {
+          backend.execute('G4 P0');
+          backend.execute(slot);
+          backend.execute(`G10 L2 P${wcsSlotToPNumber(slot)} X${Number(found.machineX).toFixed(3)} Y${Number(found.machineY).toFixed(3)} Z${Number(found.machineZ).toFixed(3)}`);
+          backend.execute('?');
+        } else {
+          for (const cmd of [
+            'M5', 'M400', `G53 G0 Z${backend.machine.zMax.toFixed(3)} F400`, 'M400',
+            `G53 G0 X${Number(found.machineX).toFixed(3)} Y${Number(found.machineY).toFixed(3)} F3000`,
+            'M400', 'G54', 'G92 X0 Y0', 'M114',
+          ]) {
+            backend.execute(cmd, { priority: true, allowMachineCoordinates: cmd.startsWith('G53') });
+          }
+        }
+        env.wcs.activeWcs = slot;
+        env.frame.workZeroMachine = { x: Number(found.machineX), y: Number(found.machineY), z: Number(found.machineZ) };
+        env.frame.workZeroValid = true;
+        syncMockFrame(env);
+        triggerStateSliceChange('machine', mockMachineSlice());
+        return json(res, 200, { ok: true, activeWcs: env.wcs.activeWcs, frame: env.frame });
       }
       if (req.method === 'GET' && pathname === '/api/jog/status') {
         const age = env.jog.lastUpdateAt ? Date.now() - env.jog.lastUpdateAt : 0;

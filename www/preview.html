@@ -226,6 +226,71 @@
         </details>
       </section>
 
+      <section id="work-coordinates-panel" class="panel work-coordinates-panel preview-tab-panel" data-preview-tab="preflight">
+        <div class="zero-origin-head">
+          <h2>Work Coordinates</h2>
+          <div class="wc-badges">
+            <span id="wc-active-wcs-badge" class="badge">G54</span>
+            <span id="wc-trust-badge" class="wc-trust-badge is-warning">Unhomed</span>
+          </div>
+        </div>
+        <div id="wc-live-coords" class="wc-coords-grid">
+          <div class="wc-coord-block">
+            <span class="wc-coord-label">Work XYZ</span>
+            <strong id="wc-work-xyz">0.000, 0.000, 0.000</strong>
+          </div>
+          <div id="wc-machine-coords-row" class="wc-coord-block">
+            <span class="wc-coord-label">Machine XYZ</span>
+            <strong id="wc-machine-xyz">Unavailable (Home first)</strong>
+          </div>
+        </div>
+        <div id="wc-wcs-bar" class="wc-wcs-bar">
+          <span class="wc-coord-label">Coordinate System</span>
+          <div class="wc-wcs-pills">
+            <button type="button" data-wcs-select="G54" data-requires-live-control>G54</button>
+            <button type="button" data-wcs-select="G55" data-requires-live-control>G55</button>
+            <button type="button" data-wcs-select="G56" data-requires-live-control>G56</button>
+            <button type="button" data-wcs-select="G57" data-requires-live-control>G57</button>
+            <button type="button" data-wcs-select="G58" data-requires-live-control>G58</button>
+            <button type="button" data-wcs-select="G59" data-requires-live-control>G59</button>
+          </div>
+          <p id="wc-wcs-hint" class="form-hint" hidden>G55–G59 coordinate systems require GRBL; Marlin uses G92 in G54.</p>
+        </div>
+        <div class="wc-goto-row">
+          <button id="wc-goto-x0" type="button" data-requires-live-control>Go X0</button>
+          <button id="wc-goto-y0" type="button" data-requires-live-control>Go Y0</button>
+          <button id="wc-goto-xy0" type="button" data-requires-live-control>Go Work Zero (XY0)</button>
+        </div>
+        <details class="advanced-zero-options">
+          <summary>Set Coordinate &amp; Named Work Areas</summary>
+          <form id="wc-set-coord-form" class="wc-set-coord-form">
+            <div class="wc-coord-inputs">
+              <label>X <input id="wc-coord-x" type="number" step="any" placeholder="0.000"></label>
+              <label>Y <input id="wc-coord-y" type="number" step="any" placeholder="0.000"></label>
+              <label>Z <input id="wc-coord-z" type="number" step="any" placeholder="0.000"></label>
+            </div>
+            <div class="wc-method-row">
+              <label for="wc-coord-method">Method
+                <select id="wc-coord-method">
+                  <option value="auto">Auto (GRBL G10 L20 / Marlin G92)</option>
+                  <option value="g10_l20">G10 L20 (Current = value)</option>
+                  <option value="g10_l2">G10 L2 (Direct WCS offset)</option>
+                  <option value="g92">G92 (Temporary offset)</option>
+                </select>
+              </label>
+              <button type="submit" data-requires-live-control>Set Coordinate</button>
+            </div>
+          </form>
+          <form id="wc-area-save-form" class="wc-area-save-form">
+            <input id="wc-area-name" type="text" maxlength="48" placeholder="Work area name (e.g. Spoilboard Corner)" required>
+            <input id="wc-area-notes" type="text" maxlength="80" placeholder="Optional notes">
+            <button type="submit" data-requires-live-control>Save Work Area</button>
+          </form>
+          <div id="wc-areas-list" class="wc-areas-list"></div>
+        </details>
+        <p id="wc-status" class="form-hint"></p>
+      </section>
+
       <dialog id="zero-history-dialog" class="zero-history-dialog">
         <div class="history-dialog-head">
           <div><p class="eyebrow">ACTIVE JOB</p><h2>Zero History</h2></div>

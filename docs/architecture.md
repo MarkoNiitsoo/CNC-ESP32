@@ -270,3 +270,7 @@ Physical ESP32-CAM/Marlin hardware has not been exercised for the current Phase 
   - Command acknowledgement (`ok`, `commandAcknowledged`) is tracked separately from physical motion completion (`motionComplete`, `motionState`: `Idle` vs `AcknowledgedMoving` / `Settling` / `Hold` / `Alarm`).
   - `dev/mock-grbl.mjs` (`MockGrbl`) and `dev/mock-server.mjs` provide dual-controller simulation (`--controller=grbl|marlin`, `CNC_MOCK_CONTROLLER`, or live `POST /api/controller` switching).
   - `www/lib/controller-adapter.js` drives capability-aware UI adaptation across Settings (`#controller-settings-panel`), Machine Bar (`www/machine-bar.js`), and Workbench (`www/preview.js`).
+- Work Coordinate Management (`US-02`):
+  - `src/work_coordinates.h` and `src/work_coordinates.cpp` implement `WcsSlot` (`G54`–`G59`), `WorkOffsetMethod` (`Auto`, `G10L20`, `G10L2`, `G92`), GRBL `$#` parameter parsing (`parseGrblParametersResponse`), unexpected GRBL reset detection (`responseIndicatesGrblReset`), and coordinate trust evaluation (`evaluateWorkCoordinateTrust`).
+  - Named work areas persist to SD `/esp32-cnc/work-areas.json` and carry `homingEpoch`, `homingSessionId`, and `bootSessionId` so stale coordinates after re-homing, reboot, or controller reset are flagged visibly before cutting.
+  - `www/lib/work-coordinates.js` and `#work-coordinates-panel` in `www/preview.html` / `www/preview.js` provide unified Work/Machine coordinate display, `G54–G59` selection, `Set Coordinate`, `Go to Work Zero`, and Named Work Area CRUD/activation.

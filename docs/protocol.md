@@ -1053,3 +1053,28 @@ Probes UART0 while idle (`115200` bps `?` / `$I` for GRBL, `250000` bps `M115` f
 ### `controller` WebSocket Telemetry Slice
 
 Includes `type`, `mode`, `selectedType`, `detectedType`, `baudrate`, `configuredBaudrate`, `identity`, `connected`, `state`, `motionState`, `commandAcknowledged`, `motionComplete`, `communication`, `lastError`, and `capabilities`.
+
+## Work Coordinate Management (US-02)
+
+### `GET /api/wcs`
+
+Returns active WCS slot (`G54`–`G59`), `supportsWcs` flag, last offset method, and (when `?refresh=1` on GRBL) parsed `$#` WCS/G92 offsets.
+
+### `POST /api/wcs/select`
+
+Selects `G54`–`G59` (only `G54` on controllers without `workCoordinateSystems`), refreshes position, and broadcasts the updated `machine` slice.
+
+### `POST /api/work-zero/set-coordinate`
+
+Sets explicit work coordinates `{ x?, y?, z?, wcs?, method? }` (`method`: `"auto"` | `"g10_l20"` | `"g10_l2"` | `"g92"`). Uses `G10 L20 P1..6` / `G10 L2 P1..6` / `G92` on GRBL and `G92` on Marlin.
+
+### Named Work Areas (`/api/work-areas`, `/api/work-areas/activate`)
+
+- `GET /api/work-areas`: lists saved named work areas from `/esp32-cnc/work-areas.json`, each annotated with live `trust` evaluation (`trusted`, `canRestore`, `status`, `reason`).
+- `POST /api/work-areas`: saves or updates a named work area (`name`, `wcs`, `method`, `machineX/Y/Z`, `notes`, `homingEpoch`, `homingSessionId`, `bootSessionId`).
+- `DELETE /api/work-areas?id=...`: deletes a saved work area.
+- `POST /api/work-areas/activate`: activates a saved work area's WCS and offset into the current homed machine frame.
+
+### `machineFrameJson` Additions
+
+Includes `activeWcs`, `coordinateMethod`, `controllerResetDetected`, and `invalidationReason`.

@@ -23,6 +23,13 @@ import {
 import { jobPathForUpload as jobPathFor } from './lib/upload-thumbnail.js';
 import { zeroAxesVerified, zeroReferenceCounts } from './lib/zero-verification.js';
 import { hasCapability, normalizeControllerState } from './lib/controller-adapter.js';
+import {
+  buildWorkAreaSummary,
+  evaluateWorkAreaTrust,
+  formatCoordinateValue,
+  normalizeWcsSlot,
+  validateSetCoordinateInput,
+} from './lib/work-coordinates.js';
 
 const params = new URLSearchParams(location.search);
 const filePath = params.get('path') || '';
@@ -7856,3 +7863,232 @@ workflowStepperEl?.addEventListener('click', (event) => {
 jobStatusHttpPollTimer = setInterval(() => {
   void pollJobStatusHttp();
 }, JOB_STATUS_HTTP_POLL_MS);
+
+// --- US-02 Work Coordinate Management Panel ---
+const wcActiveBadge = document.querySelector('#wc-active-wcs-badge');
+const wcTrustBadge = document.querySelector('#wc-trust-badge');
+const wcWorkXyzEl = document.querySelector('#wc-work-xyz');
+const wcMachineXyzEl = document.querySelector('#wc-machine-xyz');
+const wcWcsButtons = [...document.querySelectorAll('[data-wcs-select]')];
+const wcWcsHintEl = document.querySelector('#wc-wcs-hint');
+const wcGotoX0Btn = document.querySelector('#wc-goto-x0');
+const wcGotoY0Btn = document.querySelector('#wc-goto-y0');
+const wcGotoXy0Btn = document.querySelector('#wc-goto-xy0');
+const wcSetCoordForm = document.querySelector('#wc-set-coord-form');
+const wcCoordXInput = document.querySelector('#wc-coord-x');
+const wcCoordYInput = document.querySelector('#wc-coord-y');
+const wcCoordZInput = document.querySelector('#wc-coord-z');
+const wcCoordMethodSelect = document.querySelector('#wc-coord-method');
+const wcAreaSaveForm = document.querySelector('#wc-area-save-form');
+const wcAreaNameInput = document.querySelector('#wc-area-name');
+const wcAreaNotesInput = document.querySelector('#wc-area-notes');
+const wcAreasListEl = document.querySelector('#wc-areas-list');
+const wcStatusEl = document.querySelector('#wc-status');
+let cachedWorkAreas = [];
+
+function renderWorkCoordinatesPanel() {
+  const frame = currentMachineFrame || {};
+  const ctrl = normalizeControllerState(window.CncTelemetry?.state?.controller || {});
+  const supportsWcs = hasCapability(ctrl, 'workCoordinateSystems');
+  const activeWcs = normalizeWcsSlot(frame.activeWcs || 'G54');
+  if (wcActiveBadge) wcActiveBadge.textContent = activeWcs;
+
+  const work = frame.work || window.LowRiderMachineBar?.getPosition?.() || {};
+  if (wcWorkXyzEl) {
+    wcWorkXyzEl.textContent = `${formatCoordinateValue(work.x)}, ${formatCoordinateValue(work.y)}, ${formatCoordinateValue(work.z)}`;
+  }
+  if (wcMachineXyzEl) {
+    const mach = frame.machine;
+    wcMachineXyzEl.textContent = mach
+      ? `${formatCoordinateValue(mach.x)}, ${formatCoordinateValue(mach.y)}, ${formatCoordinateValue(mach.z)}`
+      : 'Unavailable (Home first)';
+  }
+  const trust = evaluateWorkAreaTrust(
+    {
+      method: frame.coordinateMethod || 'auto',
+      homingEpoch: frame.homingEpoch,
+      homingSessionId: frame.homingSessionId,
+      bootSessionId: frame.bootSessionId,
+      machineX: frame.workZeroMachine?.x,
+      machineY: frame.workZeroMachine?.y,
+    },
+    frame,
+    ctrl,
+  );
+  if (wcTrustBadge) {
+    wcTrustBadge.textContent = trust.label;
+    wcTrustBadge.title = trust.reason;
+    wcTrustBadge.className = `wc-trust-badge ${
+      trust.trusted ? 'is-trusted' : (trust.status === 'controller_reset' ? 'is-danger' : 'is-warning')
+    }`;
+  }
+  wcWcsButtons.forEach((btn) => {
+    const slot = btn.dataset.wcsSelect;
+    btn.classList.toggle('is-active', slot === activeWcs);
+    btn.disabled = !supportsWcs && slot !== 'G54';
+  });
+  if (wcWcsHintEl) wcWcsHintEl.hidden = supportsWcs;
+  if (wcCoordMethodSelect) {
+    [...wcCoordMethodSelect.options].forEach((opt) => {
+      if (opt.value === 'g10_l2' || opt.value === 'g10_l20') {
+        opt.disabled = !supportsWcs;
+      }
+    });
+  }
+  if (wcAreasListEl) {
+    if (!cachedWorkAreas.length) {
+      wcAreasListEl.innerHTML = '<p class="form-hint">No named work areas saved yet.</p>';
+    } else {
+      wcAreasListEl.innerHTML = cachedWorkAreas.map((area) => {
+        const s = buildWorkAreaSummary(area, frame, ctrl);
+        const cls = s.trust.trusted ? 'is-trusted' : (s.trust.status === 'controller_reset' ? 'is-danger' : 'is-warning');
+        return `<div class="wc-area-card" data-area-id="${s.id}">
+          <div class="wc-area-head">
+            <strong>${s.name}</strong>
+            <span><span class="badge">${s.wcs}</span> <span class="wc-trust-badge ${cls}" title="${s.trust.reason}">${s.trust.label}</span></span>
+          </div>
+          <small>${s.coordsText}${s.notes ? ` · ${s.notes}` : ''}</small>
+          <div class="wc-area-actions">
+            <button type="button" data-wc-activate="${s.id}" ${s.trust.canRestore ? '' : 'disabled'} data-requires-live-control>Activate</button>
+            <button type="button" data-wc-delete="${s.id}" data-requires-live-control>Delete</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+}
+
+async function refreshWorkAreasList() {
+  try {
+    const res = await fetch('/api/work-areas');
+    if (!res.ok) return;
+    const data = await res.json();
+    cachedWorkAreas = Array.isArray(data.areas) ? data.areas : [];
+    renderWorkCoordinatesPanel();
+  } catch {}
+}
+
+wcWcsButtons.forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const wcs = btn.dataset.wcsSelect;
+    try {
+      const res = await fetch('/api/wcs/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wcs }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'WCS switch failed');
+      if (data.frame) applyMachineFrameSlice(data.frame);
+      if (wcStatusEl) wcStatusEl.textContent = `Switched to ${data.activeWcs}.`;
+      renderWorkCoordinatesPanel();
+    } catch (err) {
+      if (wcStatusEl) wcStatusEl.textContent = err.message;
+    }
+  });
+});
+
+async function goToWorkZeroAxis(axes) {
+  try {
+    await window.LowRiderMachineBar?.goToWorkZero?.(axes);
+  } catch (err) {
+    if (wcStatusEl) wcStatusEl.textContent = err.message;
+  }
+}
+wcGotoX0Btn?.addEventListener('click', () => goToWorkZeroAxis('x'));
+wcGotoY0Btn?.addEventListener('click', () => goToWorkZeroAxis('y'));
+wcGotoXy0Btn?.addEventListener('click', () => goToWorkZeroAxis('xy'));
+
+wcSetCoordForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const ctrl = normalizeControllerState(window.CncTelemetry?.state?.controller || {});
+  const validation = validateSetCoordinateInput({
+    x: wcCoordXInput?.value,
+    y: wcCoordYInput?.value,
+    z: wcCoordZInput?.value,
+    wcs: currentMachineFrame?.activeWcs || 'G54',
+    method: wcCoordMethodSelect?.value || 'auto',
+    controller: ctrl,
+  });
+  if (!validation.ok) {
+    if (wcStatusEl) wcStatusEl.textContent = validation.error;
+    return;
+  }
+  try {
+    const res = await fetch('/api/work-zero/set-coordinate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validation.payload),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Set coordinate failed');
+    if (data.frame) applyMachineFrameSlice(data.frame);
+    if (wcStatusEl) wcStatusEl.textContent = `Applied ${data.command}`;
+    renderWorkCoordinatesPanel();
+  } catch (err) {
+    if (wcStatusEl) wcStatusEl.textContent = err.message;
+  }
+});
+
+wcAreaSaveForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = wcAreaNameInput?.value?.trim() || '';
+  if (!name) return;
+  try {
+    const res = await fetch('/api/work-areas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        notes: wcAreaNotesInput?.value?.trim() || '',
+        wcs: currentMachineFrame?.activeWcs || 'G54',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to save work area');
+    if (wcAreaNameInput) wcAreaNameInput.value = '';
+    if (wcAreaNotesInput) wcAreaNotesInput.value = '';
+    if (wcStatusEl) wcStatusEl.textContent = `Saved work area "${data.area?.name || name}".`;
+    await refreshWorkAreasList();
+  } catch (err) {
+    if (wcStatusEl) wcStatusEl.textContent = err.message;
+  }
+});
+
+wcAreasListEl?.addEventListener('click', async (event) => {
+  const activateBtn = event.target.closest('[data-wc-activate]');
+  if (activateBtn) {
+    const id = activateBtn.dataset.wcActivate;
+    try {
+      const res = await fetch('/api/work-areas/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to activate work area');
+      if (data.frame) applyMachineFrameSlice(data.frame);
+      if (wcStatusEl) wcStatusEl.textContent = `Activated ${data.activeWcs} work area.`;
+      await refreshWorkAreasList();
+    } catch (err) {
+      if (wcStatusEl) wcStatusEl.textContent = err.message;
+    }
+    return;
+  }
+  const deleteBtn = event.target.closest('[data-wc-delete]');
+  if (deleteBtn) {
+    const id = deleteBtn.dataset.wcDelete;
+    try {
+      const res = await fetch(`/api/work-areas?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to delete work area');
+      await refreshWorkAreasList();
+    } catch (err) {
+      if (wcStatusEl) wcStatusEl.textContent = err.message;
+    }
+  }
+});
+
+window.CncTelemetry?.subscribe('machine', renderWorkCoordinatesPanel);
+window.CncTelemetry?.subscribe('controller', renderWorkCoordinatesPanel);
+refreshWorkAreasList();
