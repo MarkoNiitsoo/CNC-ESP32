@@ -1,4 +1,9 @@
 # Progress
+## 2026-12-03 - Clean Public Core Split (`US-01`–`US-05`, `US-14`, `PYR-5`)
+
+- Rebuilt `feature/phase1-websocket-transport` cleanly from public `41f5bf3` with **zero Pro commits or Pro files** in public git history (monolith safely archived in private `esp32cnc-pro` `archive/pre-split-monolith`).
+- Public Core includes: `US-01` Controller Abstraction (`Marlin` + `GRBL`), `US-02` Work Coordinates (`G54–G59`, `G10`, `G92`, Named Work Areas), `US-03` Configurable GPIO (`esp32cam`, `esp32-devkit`, `esp32-s3`, `cnc-expansion-v1`), `US-04` Universal Probing (`Native`/`External`/`Hybrid`), `US-05` Movable Touch Plate, `US-14` Expansion Board spec, and `PYR-5` (`ICncModule` / `CncModuleRegistry` / `registerProModules()`, `GET /api/modules`, `requireProFeature()`, offline ECDSA P-256 `/api/license`, `www/modules/registry.json` v2 with `edition: "core"`).
+
 ## 2026-11-17 - Add Step Jog (0.001/0.1/1/10 mm) and Go to XYZ coordinates
 
 - Firmware (`src/main.cpp`): Added `POST /api/jog/step` (`handleJogStep`) and `POST /api/jog/goto` (`handleJogGoto`) with shared manual-motion admission (`validateManualJogRequest`), Safe Z lift (`validateAndApplyJogSafeLift`), machine-limit checks, `G21`/`G91`/`G1`/`G90` step execution, `G0` XYZ positioning, `M400` completion wait, and `M114` position refresh.

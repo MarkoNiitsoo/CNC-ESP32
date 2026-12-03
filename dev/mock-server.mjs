@@ -32,6 +32,11 @@ import {
   validateProbeConfig,
 } from '../www/lib/probe-config.js';
 import { validateTouchPlateParams } from '../www/lib/touch-plate.js';
+import {
+  PRO_ATOMIC_FEATURES,
+  PRO_BUNDLES,
+  licenseGrantsFeature,
+} from '../www/lib/modules.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -809,6 +814,44 @@ export async function createMockServer(options = {}) {
           mockUnlockAll: false,
         };
       };
+      const requireMockProFeature = (featureId) => {
+        const lic = currentLicenseStatus();
+        if (lic.mockUnlockAll || licenseGrantsFeature(lic, featureId)) {
+          return true;
+        }
+        json(res, 403, {
+          ok: false,
+          code: 'LICENSE_REQUIRED',
+          feature: featureId,
+          error: `Pro license required for feature: ${featureId}`,
+        });
+        return false;
+      };
+      if (req.method === 'GET' && pathname === '/api/modules') {
+        const lic = currentLicenseStatus();
+        let registryModules = [];
+        try {
+          const rawRegistry = await readFile(path.join(env.wwwRoot, 'modules', 'registry.json'), 'utf8');
+          const parsedRegistry = JSON.parse(rawRegistry);
+          if (Array.isArray(parsedRegistry?.modules)) {
+            registryModules = parsedRegistry.modules;
+          }
+        } catch {
+          registryModules = [];
+        }
+        return json(res, 200, {
+          ok: true,
+          edition: registryModules.length > 0 ? 'pro' : 'core',
+          licenseValid: Boolean(lic.valid),
+          tier: lic.tier,
+          bundles: PRO_BUNDLES,
+          modules: registryModules.map((mod) => ({
+            id: mod.id,
+            tier: mod.tier || 'core',
+            unlocked: mod.tier !== 'pro' || Boolean(lic.mockUnlockAll || licenseGrantsFeature(lic, mod.id)),
+          })),
+        });
+      }
       if (req.method === 'GET' && pathname === '/api/license') {
         return json(res, 200, currentLicenseStatus());
       }

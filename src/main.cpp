@@ -28,6 +28,7 @@
 #include "work_coordinates.h"
 #include "gpio_manager.h"
 #include "probe_engine.h"
+#include "cnc_module.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -7255,6 +7256,45 @@ void handleLicenseDelete() {
   server.send(200, "application/json", licenseStatusJson());
 }
 
+CncModuleRegistry cncModuleRegistry;
+
+bool requireProFeature(const char *featureId) {
+  if (cncLicenseFeaturesJsonGrants(licenseState.featuresJson.c_str(), licenseState.valid, featureId)) {
+    return true;
+  }
+  JsonDocument doc;
+  doc["ok"] = false;
+  doc["code"] = "LICENSE_REQUIRED";
+  doc["feature"] = featureId ? featureId : "";
+  doc["error"] = String("Pro license required for feature: ") + (featureId ? featureId : "");
+  String out;
+  serializeJson(doc, out);
+  server.send(403, "application/json", out);
+  return false;
+}
+
+void handleModulesGet() {
+  JsonDocument doc;
+  const bool isProBuild = cncModuleRegistry.count() > 0;
+  doc["ok"] = true;
+  doc["edition"] = isProBuild ? "pro" : "core";
+  doc["licenseValid"] = licenseState.valid;
+  doc["tier"] = licenseState.tier;
+  JsonArray arr = doc["modules"].to<JsonArray>();
+  for (size_t i = 0; i < cncModuleRegistry.count(); ++i) {
+    const ICncModule *mod = cncModuleRegistry.at(i);
+    if (!mod) continue;
+    const char *reqFeature = mod->requiredFeature();
+    JsonObject o = arr.add<JsonObject>();
+    o["id"] = mod->id() ? mod->id() : "";
+    o["tier"] = reqFeature ? "pro" : "core";
+    o["unlocked"] = !reqFeature || cncLicenseFeaturesJsonGrants(licenseState.featuresJson.c_str(), licenseState.valid, reqFeature);
+  }
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
 void handleDeviceUpdate() {
   if (jobIsActive()) {
     sendJsonError(409, "Device address can be changed only when the machine is idle.");
@@ -14098,6 +14138,7 @@ void startHttpServer() {
   operatorRoute("/api/tool-change/settings", HTTP_PUT, handleToolChangeSettingsPut);
   httpRoute("/api/device", HTTP_GET, handleDeviceInfo);
   operatorRoute("/api/device", HTTP_PATCH, handleDeviceUpdate);
+  httpRoute("/api/modules", HTTP_GET, handleModulesGet);
   httpRoute("/api/license", HTTP_GET, handleLicenseGet);
   operatorRoute("/api/license", HTTP_POST, handleLicensePost);
   operatorRoute("/api/license", HTTP_DELETE, handleLicenseDelete);
@@ -14283,6 +14324,8 @@ void setup() {
   loadOperatorSettings();
   loadGpioConfig();
   loadProbeConfig();
+  registerProModules(cncModuleRegistry);
+  cncModuleRegistry.dispatchSetup();
   const bool operatorSecurityConfigured = operatorPinHash.length() > 0;
   logSystemEvent("Operator settings loaded configured=" +
                  String(operatorSecurityConfigured ? "true" : "false"));
@@ -14375,6 +14418,7 @@ void loop() {
   processMarlinAutoreportControl();
   processIdleMarlinAutoreport();
   flushWsConnectionLog();
+  cncModuleRegistry.dispatchLoop(millis());
 
   if (rebootAtMs > 0 && millis() >= rebootAtMs) {
     logSystemEvent("Scheduled reboot executing");

@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - Clean Public Core Split (`US-01`–`US-05`, `US-14`, `PYR-5`)
+
+- Clean public Core branch contains `US-01`–`US-05`, `US-14`, and `PYR-5` (`src/cnc_module.h/.cpp`, `GET /api/modules`, `/api/license`, `www/modules/registry.json` v2 `edition: "core"`). All commercial Pro modules live exclusively in private `esp32cnc-pro`.
+- Next: Update `esp32cnc-pro`'s `core/` submodule to this clean Core commit and proceed to `PYR-7`.
+
 ## 2026-11-17 - Add Step Jog (0.001/0.1/1/10 mm) and Go to XYZ coordinates
 
 - `src/main.cpp`, `dev/mock-server.mjs`, `docs/protocol.md`: Added `POST /api/jog/step` (relative `G91` step with guaranteed `G90` restore, `0.001` mm precision, Safe Z lift, and machine-bounds check) and `POST /api/jog/goto` (work-coordinate `G0` to optional X/Y/Z: raises Z before X/Y when target Z > current Z, moves X/Y before lowering Z when target Z <= current Z, Safe Z lift when enabled, and bounds check). Mock server also broadcasts `machine` and `jog` WebSocket telemetry slices after each move.
