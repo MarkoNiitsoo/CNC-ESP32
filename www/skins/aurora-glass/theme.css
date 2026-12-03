@@ -67,6 +67,7 @@ body {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
+  padding: 14px 10px 6px !important;
 }
 
 /* Header tweaks */
@@ -118,12 +119,12 @@ select:not(:disabled):hover {
 }
 
 /* Primary/Accent buttons */
-button:not(.danger-button):not(.warning-button):not(.secondary-button):not(.machine-warn):not(.machine-danger):not(.caution):not(.machine-danger-dark):not(.machine-jog-direction):not(.machine-jog-center) {
+button:not(.danger-button):not(.warning-button):not(.secondary-button):not(.machine-warn):not(.machine-danger):not(.caution):not(.machine-danger-dark):not(.machine-jog-direction):not(.machine-jog-center):not(.workbench-chip) {
   background: color-mix(in srgb, var(--cnc-accent) 28%, rgba(15, 23, 42, 0.34)) !important;
   border-color: rgba(99, 102, 241, 0.38) !important;
 }
 
-button:not(.danger-button):not(.warning-button):not(.secondary-button):not(.machine-warn):not(.machine-danger):not(.caution):not(.machine-danger-dark):not(.machine-jog-direction):not(.machine-jog-center):not(:disabled):hover {
+button:not(.danger-button):not(.warning-button):not(.secondary-button):not(.machine-warn):not(.machine-danger):not(.caution):not(.machine-danger-dark):not(.machine-jog-direction):not(.machine-jog-center):not(.workbench-chip):not(:disabled):hover {
   background: color-mix(in srgb, var(--cnc-accent) 45%, rgba(15, 23, 42, 0.42)) !important;
   border-color: var(--cnc-accent) !important;
   box-shadow: 0 0 12px rgba(99, 102, 241, 0.3) !important;
@@ -226,6 +227,43 @@ textarea:focus {
 .canvas-tools-toggle.is-active {
   background: color-mix(in srgb, var(--cnc-accent) 82%, rgba(15, 23, 42, 0.42)) !important;
   border-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+.machine-actions button.machine-warn {
+  background: rgba(245, 158, 11, 0.48) !important;
+  border-color: rgba(251, 191, 36, 0.78) !important;
+}
+
+.machine-actions button.machine-danger {
+  background: rgba(239, 68, 68, 0.52) !important;
+  border-color: rgba(248, 113, 113, 0.82) !important;
+}
+
+button.workbench-chip.status-trigger.fail,
+.workbench-chip.fail {
+  background: rgba(140, 28, 28, 0.36) !important;
+  border-color: var(--cnc-danger) !important;
+  color: #ffb4b4 !important;
+}
+
+button.workbench-chip.status-trigger.warn,
+.workbench-chip.warn {
+  background: rgba(120, 82, 16, 0.36) !important;
+  border-color: var(--cnc-warning) !important;
+  color: #ffd28a !important;
+}
+
+button.workbench-chip.status-trigger.ok,
+.workbench-chip.ok {
+  background: rgba(20, 72, 42, 0.34) !important;
+  border-color: var(--cnc-ok) !important;
+  color: #b9f7ce !important;
+}
+
+button.workbench-chip.status-trigger.active,
+.workbench-chip.active {
+  background: rgba(20, 72, 42, 0.44) !important;
+  border-color: var(--cnc-ok) !important;
 }
 
 /* File list picker styling */

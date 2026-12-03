@@ -92,10 +92,8 @@ select option {
 }
 
 .machine-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  align-items: center;
+  position: relative;
+  display: block;
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--cnc-panel-strong) 78%, transparent);
@@ -117,15 +115,19 @@ body:not(.workbench-page) .machine-bar {
 }
 
 .machine-mock-badge {
-  padding: 2px 5px;
+  position: absolute;
+  top: 3px;
+  right: 8px;
+  padding: 1px 4px;
   border: 1px solid #ffd54f;
   border-radius: 4px;
-  background: rgba(59, 38, 0, 0.82);
+  background: rgba(59, 38, 0, 0.72);
   color: #fff3b0;
-  font-size: 0.58rem;
+  font-size: 0.52rem;
   font-weight: 800;
   letter-spacing: 0;
-  line-height: 1.15;
+  line-height: 1.1;
+  opacity: 0.72;
   white-space: nowrap;
 }
 
@@ -134,19 +136,29 @@ body:not(.workbench-page) .machine-bar {
 }
 
 .machine-state {
-  min-height: 44px;
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 6px;
+  position: relative;
+  width: 100%;
+  min-height: 54px;
+  display: flex;
   align-items: center;
-  padding: 6px 8px;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 10px 6px;
   border: 1px solid var(--line);
   background: #101821;
-  text-align: left;
+  text-align: center;
 }
 
 .machine-state strong {
+  position: absolute;
+  top: 4px;
+  left: 8px;
   color: var(--green);
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  opacity: 0.78;
 }
 
 .machine-state strong[data-state="running"],
@@ -160,30 +172,60 @@ body:not(.workbench-page) .machine-bar {
 }
 
 #mb-progress {
+  position: absolute;
+  top: 4px;
+  right: 8px;
   color: var(--yellow);
+  font-size: 0.62rem;
   font-weight: 800;
+  line-height: 1;
 }
 
 #mb-xyz {
   min-width: 0;
-  color: var(--muted);
+  color: var(--cnc-text, #eef3f7);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.78rem;
+  font-size: clamp(1.12rem, 4.7vw, 1.5rem);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .machine-actions {
+  position: absolute;
+  inset: 6px 8px;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
 }
 
 .machine-actions button {
-  min-height: 44px;
-  padding: 8px 12px;
+  pointer-events: auto;
+  min-height: 46px;
+  min-width: 92px;
+  padding: 8px 14px;
   white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+#mb-pause {
+  margin-right: auto;
+  background: rgba(217, 154, 50, 0.52);
+  border: 1px solid rgba(255, 209, 102, 0.8);
+  color: #fff;
+}
+
+#mb-stop {
+  margin-left: auto;
+  background: rgba(207, 77, 77, 0.56);
+  border: 1px solid rgba(255, 110, 110, 0.84);
+  color: #fff;
 }
 
 .machine-actions button[hidden] {
@@ -2014,14 +2056,6 @@ pre {
   .workflow-card,
   .terminal-panel {
     padding: 12px;
-  }
-
-  .machine-state {
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-  }
-
-  #mb-xyz {
-    font-size: 0.72rem;
   }
 
   .machine-drawer-grid {

@@ -319,7 +319,10 @@ export function installWorkbench(options = {}) {
     else openTabDrawer('preview', 'left');
   });
   byId('close-tools-drawer')?.addEventListener('click', () => dispatch({ type: 'close-left' }));
-  byId('open-readiness-drawer')?.addEventListener('click', () => openTabDrawer('preflight', 'right'));
+  byId('open-readiness-drawer')?.addEventListener('click', () => {
+    if (options.onReadinessTrigger) options.onReadinessTrigger();
+    else openTabDrawer('preflight', 'right');
+  });
   rightHandle?.addEventListener('click', () => {
     if (state.rightDrawer === 'open') dispatch({ type: 'close-right' });
     else openTabDrawer('preflight', 'right');

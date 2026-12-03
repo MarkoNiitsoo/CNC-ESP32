@@ -2396,6 +2396,12 @@
         : 'Safe Jog has no saved Z position to restore';
     }
     setDisabled('mb-jog-restore-z', !available || BUSY_STATES.has(visibleJobState()) || jogIsUiActive());
+    const stopEl = el('mb-stop');
+    if (stopEl) {
+      const stopOff = safetyStopDisabled(visibleJobState());
+      stopEl.disabled = stopOff;
+      stopEl.hidden = stopOff;
+    }
   }
 
   function renderWifiStaBanner() {
@@ -2572,6 +2578,8 @@
       safetyStopDisabled(state),
       { safetyException: true },
     );
+    const stopEl = el('mb-stop');
+    if (stopEl) stopEl.hidden = stopEl.disabled;
     const diagnosticsBusy = ACTIVE_STATES.has(state) || state === 'RECOVERY_REQUIRED' || jogIsUiActive();
     setDisabled('mb-terminal-send', diagnosticsBusy);
     setDisabled('mb-terminal-select', diagnosticsBusy);

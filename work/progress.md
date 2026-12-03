@@ -1,4 +1,12 @@
 # Progress
+## 2026-12-03 - Large Workshop Coordinates, Translucent Safety Overlays & Smart `BLOCKED` Jump
+
+- `www/machine-bar.js`, `www/style.css`, `www/skins/aurora-glass/theme.css`:
+  - Enlarged `#mb-xyz` (`clamp(1.12rem, 4.7vw, 1.5rem)`, `800` weight) centered across the full `.machine-bar` width, shrunk `#mb-job-state` (`IDLE`) into a tiny top-left corner tag (`0.56rem`), hid both `#mb-pause` and `#mb-stop` while `IDLE`, and positioned `.machine-actions` as a translucent overlay over `.machine-bar` (`#mb-pause` on the left, `#mb-stop` on the right) so big coordinates stay readable underneath during motion.
+- `www/preview.js`, `www/preview.css`, `www/lib/workbench-controller.js`, `www/skins/aurora-glass/theme.css`:
+  - Simplified top-left `.canvas-job-label` to show only the short filename (e.g. `ex1.gc`), hid `#workbench-active-run` when valid (`ORIGINAL` / `GENERATED`), moved `Source file` & `Active run` path into `Geometry -> Summary` (`renderStats()`), removed the blue button override from `BLOCKED` (`#open-readiness-drawer`, both `default` and `aurora-glass`), and added `openReadinessProblem()` so tapping `BLOCKED` jumps directly to the blocking step/fix (`Geometry` when stale generated run, `Prepare` recovery/zero/readiness blocker otherwise).
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**, and `390×844` mobile browser audit (`default` + `aurora-glass`) **PASSED**.
+
 ## 2026-12-03 - Minimalist Single-Thumb Mobile HUD & 4-Tab Right-Edge Drawer Rail
 
 - Streamlined top bar, dialogs, and navigation across `www/machine-bar.js`, `www/style.css`, `www/skins/aurora-glass/theme.css`, `www/index.html`, `www/app.js`, `www/preview.html`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-ui.js`, `www/lib/workbench-controller.js`:

@@ -950,29 +950,38 @@ body.workbench-page {
   white-space: nowrap;
 }
 
-.workbench-chip.muted {
-  color: var(--cnc-muted);
+.workbench-chip.muted,
+button.workbench-chip.muted {
+  color: var(--cnc-muted) !important;
+  background: var(--workbench-glass-chip) !important;
 }
 
-.workbench-chip.ok {
-  color: var(--cnc-ok);
-  border-color: var(--cnc-ok);
+.workbench-chip.ok,
+button.workbench-chip.ok {
+  color: #b9f7ce !important;
+  border-color: var(--cnc-ok) !important;
+  background: rgba(20, 72, 42, 0.34) !important;
 }
 
-.workbench-chip.warn {
-  color: var(--cnc-warning);
-  border-color: var(--cnc-warning);
+.workbench-chip.warn,
+button.workbench-chip.warn {
+  color: #ffd28a !important;
+  border-color: var(--cnc-warning) !important;
+  background: rgba(120, 82, 16, 0.36) !important;
 }
 
-.workbench-chip.fail {
-  color: color-mix(in srgb, var(--cnc-danger) 45%, white);
-  border-color: var(--cnc-danger);
+.workbench-chip.fail,
+button.workbench-chip.fail {
+  color: #ffb4b4 !important;
+  border-color: var(--cnc-danger) !important;
+  background: rgba(140, 28, 28, 0.36) !important;
 }
 
-.workbench-chip.active {
-  color: var(--cnc-text);
-  background: color-mix(in srgb, var(--cnc-ok) 26%, var(--cnc-panel-strong));
-  border-color: var(--cnc-ok);
+.workbench-chip.active,
+button.workbench-chip.active {
+  color: var(--cnc-text) !important;
+  background: rgba(20, 72, 42, 0.44) !important;
+  border-color: var(--cnc-ok) !important;
 }
 
 .status-trigger {
@@ -1064,8 +1073,13 @@ body.workbench-page {
   top: 8px;
   left: 8px;
   max-width: min(calc(100% - 135px), 420px);
+  padding: 4px 8px;
   display: grid;
   gap: 1px;
+}
+
+#canvas-active-path[hidden] {
+  display: none;
 }
 
 .canvas-job-label strong {

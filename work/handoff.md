@@ -1,4 +1,11 @@
 # Handoff
+## 2026-12-03 - Large Workshop Coordinates, Translucent Safety Overlays & Smart `BLOCKED` Jump
+
+- `www/machine-bar.js`, `www/style.css`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-controller.js`, `www/skins/aurora-glass/theme.css`:
+  - Workshop-scale centered `#mb-xyz` coordinates with tiny corner `IDLE` tag; `#mb-pause` (left) and `#mb-stop` (right) hidden in `IDLE` and overlaid translucently over `.machine-bar` only during motion/active jobs.
+  - Workbench top-left displays only the short filename (`ex1.gc`), green `GENERATED` chip hidden when valid (`Source file` + `Active run` moved to `Geometry -> Summary`), red-tinted translucent `BLOCKED` chip in both `default` and `aurora-glass`, and smart `openReadinessProblem()` jump straight to the active blocker.
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**; `390×844` mobile audit (`default` + `aurora-glass`) **PASSED**.
+
 ## 2026-12-03 - Minimalist Single-Thumb Mobile HUD & 4-Tab Right-Edge Drawer Rail
 
 - `www/machine-bar.js`, `www/style.css`, `www/skins/aurora-glass/theme.css`, `www/index.html`, `www/app.js`, `www/preview.html`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-ui.js`, `www/lib/workbench-controller.js`:

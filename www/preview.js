@@ -397,12 +397,12 @@ function renderWorkbenchStatus() {
     workbenchConnectionEl.className = `workbench-chip ${jobStatusHealthy ? 'ok' : 'fail'}`;
   }
   if (workbenchActiveRunEl) {
-    const isOriginal = status.activeRun.label === 'ORIGINAL';
-    workbenchActiveRunEl.hidden = isOriginal;
-    workbenchActiveRunEl.textContent = status.activeRun.label;
+    const label = status.activeRun.label;
+    workbenchActiveRunEl.hidden = label === 'ORIGINAL' || label === 'GENERATED';
+    workbenchActiveRunEl.textContent = label;
     workbenchActiveRunEl.title = status.activeRunPath || '';
     workbenchActiveRunEl.className = `workbench-chip ${workbenchChipClass(status.activeRun.level)}`;
-    workbenchActiveRunEl.dataset.icon = activeRunIcon(status.activeRun.label);
+    workbenchActiveRunEl.dataset.icon = activeRunIcon(label);
     window.CncSkin?.applyIcons(workbenchActiveRunEl);
   }
   if (workbenchReadinessEl) {
@@ -418,8 +418,55 @@ function renderWorkbenchStatus() {
   }
   const plan = currentDisplayPlan();
   const identity = canvasIdentity({ displayMode: plan.mode, runMode: currentRunMode(), hasFile: Boolean(filePath) });
-  if (canvasJobNameEl) canvasJobNameEl.textContent = identity.name;
-  if (canvasActivePathEl) canvasActivePathEl.textContent = identity.note || status.activeRunPath || 'Choose a G-code file';
+  const shortName = filePath ? filePath.split('/').pop() : identity.name;
+  if (canvasJobNameEl) canvasJobNameEl.textContent = shortName || 'No job';
+  if (canvasActivePathEl) {
+    canvasActivePathEl.hidden = !identity.note;
+    canvasActivePathEl.textContent = identity.note || '';
+  }
+}
+
+function openReadinessProblem() {
+  if (!workbenchController) return;
+  const runBlockers = activeRunBlockers();
+  if (runBlockers.length) {
+    showPreviewTab('preview');
+    workbenchController.openForTab('preview');
+    requestAnimationFrame(() => {
+      useGeneratedRunButton?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      useGeneratedRunButton?.focus({ preventScroll: true });
+    });
+    return;
+  }
+  const workflow = guidedWorkflowStatus();
+  if (readinessRecoveryBannerEl && !readinessRecoveryBannerEl.hidden) {
+    showPreviewTab('preflight');
+    workbenchController.openForTab('preflight');
+    requestAnimationFrame(() => {
+      readinessRecoveryBannerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return;
+  }
+  if (workflow.gate === 'work-zero' && workflow.frame.mode === 'homed') {
+    showPreviewTab('preflight');
+    workbenchController.openForTab('preflight');
+    requestAnimationFrame(() => {
+      setWorkZeroButton?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setWorkZeroButton?.focus({ preventScroll: true });
+    });
+    return;
+  }
+  if (workflow.gate === 'cut') {
+    showPreviewTab('run');
+    workbenchController.openForTab('run');
+    return;
+  }
+  showPreviewTab('preflight');
+  workbenchController.openForTab('preflight');
+  requestAnimationFrame(() => {
+    const panel = readinessSummaryEl?.closest('.readiness-panel') || readinessSummaryEl;
+    panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 function routePreviewTab() {
@@ -6905,8 +6952,13 @@ function renderStats() {
   const generatedActiveButStale = currentRunMode() === 'generated'
     && (jobState?.generatedValidation?.status || 'unknown') !== 'valid';
   const activeBounds = generatedActiveButStale ? lastPlacementPreview : null;
+  const runModeLabel = currentRunMode() === 'generated' ? 'Generated' : 'Original';
+  const sourceRowHtml = (typeof filePath === 'string' && typeof html === 'function' && typeof currentRunPath === 'function')
+    ? `<dt>Source file</dt><dd>${html(filePath || '-')}</dd><dt>Active run</dt><dd>${html(runModeLabel)}${currentRunPath() ? ` (${html(currentRunPath())})` : ''}</dd>`
+    : '';
   statsEl.innerHTML = `
     <dl>
+      ${sourceRowHtml}
       <dt>Raw travel bounds</dt><dd>${boundsText(activeBounds ? activeBounds.generatedRunBounds : (summary?.rawTravelBounds || b))}</dd>
       <dt>Cut bounds</dt><dd>${boundsText(activeBounds ? activeBounds.selectedTransformedBounds : summary?.cutBounds)}</dd>
       <dt>Placement bounds</dt><dd>${boundsText(activeBounds ? activeBounds.selectedTransformedBounds : summary?.placementBounds)}</dd>
@@ -7771,6 +7823,7 @@ Promise.all([workbenchUiPromise, workbenchControllerPromise])
     workbenchController = controllerModule.installWorkbench({
       canvas,
       onViewChange: draw,
+      onReadinessTrigger: openReadinessProblem,
       onTabRequested: (tab) => {
         history.replaceState(null, '', `#${tab}`);
         showPreviewTab(tab);
