@@ -3975,3 +3975,9 @@ The following legacy endpoints and assumptions are retained temporarily during P
 - Integrated into `src/main.cpp` (`/api/probe`, `/api/probe/config`, `/api/probe/run`, `/api/probe/abort`, `/api/probe/repeatability`, NVS `"probe"` + SD `/esp32-cnc/probe.json`, cooperative `processProbeEngine()`, `syncHybridProbeOutput()`, and `abortActiveProbe()` in `performJobStop()`).
 - Added `www/lib/probe-config.js`, `dev/mock-server.mjs` `/api/probe*` parity, and `#probe-settings-panel` in `www/index.html` / `www/app.js` / `www/style.css`.
 - Verification: `pio test -e native` 53/53 passed (`test_probe_engine` 5/5), `npm test` 98/98 files (1003/1003 tests) passed, `pio run -e esp32cam` SUCCESS (RAM 30.1%, Flash 84.9%).
+
+## 2026-12-03: US-05 Movable Touch Plate (PYR-38)
+
+- Upgraded `handleTouchPlateZZero()` in `src/main.cpp` and `/api/work-zero/touch-plate` in `dev/mock-server.mjs` to support Native, External (ESP32 GPIO step-wise via `ProbeEngine`), and Hybrid probing, active WCS `G10 L20 P<1..6>` / `G92` plate thickness compensation, and safe retract.
+- Added `www/lib/touch-plate.js` and `#movable-touch-plate-panel` in `www/preview.html` / `www/preview.js` / `www/preview.css`.
+- Verification: `pio test -e native` 53/53 passed, `npm test` 101/101 files (1009/1009 tests) passed, `pio run -e esp32cam` SUCCESS (RAM 30.1%, Flash 85.2%).

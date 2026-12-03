@@ -24,6 +24,10 @@ import { jobPathForUpload as jobPathFor } from './lib/upload-thumbnail.js';
 import { zeroAxesVerified, zeroReferenceCounts } from './lib/zero-verification.js';
 import { hasCapability, normalizeControllerState } from './lib/controller-adapter.js';
 import {
+  formatTouchPlateResult,
+  validateTouchPlateParams,
+} from './lib/touch-plate.js';
+import {
   buildWorkAreaSummary,
   evaluateWorkAreaTrust,
   formatCoordinateValue,
@@ -148,6 +152,13 @@ const toolZeroResultEl = document.querySelector('#tool-zero-result');
 const toolCapturePositionButton = document.querySelector('#tool-capture-position');
 const setZZeroButton = document.querySelector('#set-z-zero');
 const touchPlateZZeroButton = document.querySelector('#touch-plate-z-zero');
+const tpThicknessInput = document.querySelector('#tp-thickness-input');
+const tpFeedInput = document.querySelector('#tp-feed-input');
+const tpDistanceInput = document.querySelector('#tp-distance-input');
+const tpRetractInput = document.querySelector('#tp-retract-input');
+const tpModeSelect = document.querySelector('#tp-mode-select');
+const tpProbeZBtn = document.querySelector('#tp-probe-z-btn');
+const tpResultReadout = document.querySelector('#tp-result-readout');
 const captureSetZZeroButton = document.querySelector('#capture-set-z-zero');
 const saveToolZeroButton = document.querySelector('#save-tool-zero');
 const zeroHistorySummaryEl = document.querySelector('#zero-history-summary');
@@ -5843,15 +5854,26 @@ async function setZZeroWithCapture(transaction = null, options = {}) {
   return true;
 }
 
-async function probeTouchPlateZZero() {
+async function probeTouchPlateZZero(customParams = null, readoutEl = null) {
   if (!(await canChangeZZero())) return;
-  const settings = toolChangeDeviceSettings || await loadToolChangeDeviceSettings();
-  if (!settings?.touchPlateEnabled) throw new Error('Touch plate is not enabled in Settings.');
-  if (!confirm(`Probe downward up to ${settings.touchPlateProbeDistance.toFixed(1)} mm at ${settings.touchPlateProbeFeed.toFixed(0)} mm/min?\n\nPlate thickness: ${settings.touchPlateThickness.toFixed(2)} mm. Verify the probe lead is connected before continuing.`)) return;
+  let bodyPayload = '{}';
+  let thicknessForLabel = 0;
+  let modeLabel = '';
+  if (customParams) {
+    bodyPayload = JSON.stringify({ ...customParams, forceEnable: true });
+    thicknessForLabel = customParams.thicknessMm;
+    modeLabel = customParams.mode;
+  } else {
+    const settings = toolChangeDeviceSettings || await loadToolChangeDeviceSettings();
+    if (!settings?.touchPlateEnabled) throw new Error('Touch plate is not enabled in Settings.');
+    if (!confirm(`Probe downward up to ${settings.touchPlateProbeDistance.toFixed(1)} mm at ${settings.touchPlateProbeFeed.toFixed(0)} mm/min?\n\nPlate thickness: ${settings.touchPlateThickness.toFixed(2)} mm. Verify the probe lead is connected before continuing.`)) return;
+    thicknessForLabel = settings.touchPlateThickness;
+  }
+  if (readoutEl) readoutEl.textContent = `Probing Z (${modeLabel || 'auto'})...`;
   const machineBaseline = socketSliceToken('machine');
   const previousRevision = machineFrameRevision(currentMachineFrame);
   const res = await fetch('/api/work-zero/touch-plate', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyPayload,
   });
   const data = await readJsonOrThrow(res);
   if (!res.ok || data.ok === false) throw new Error(data.error || 'Touch-plate Z zero failed');
@@ -5859,12 +5881,33 @@ async function probeTouchPlateZZero() {
     (candidate) => Number(candidate.zeroRevision) > previousRevision);
   await setZZeroWithCapture(
     { ...data, frame, confirmedBySocket: true },
-    { method: `Touch plate ${settings.touchPlateThickness.toFixed(3)} mm` },
+    { method: `Touch plate ${Number(thicknessForLabel).toFixed(3)} mm${modeLabel ? ` (${data.probeMode || modeLabel})` : ''}` },
   );
+  if (readoutEl) readoutEl.textContent = formatTouchPlateResult(data);
   if (toolChangeResultEl && jobRunStatus?.toolChangePending) {
     toolChangeResultEl.textContent = 'Touch plate completed. Verify the tool, then continue.';
   }
 }
+
+async function runMovableTouchPlateProbeZ() {
+  const check = validateTouchPlateParams({
+    thicknessMm: tpThicknessInput?.value,
+    probeFeedMmMin: tpFeedInput?.value,
+    probeDistanceMm: tpDistanceInput?.value,
+    retractDistanceMm: tpRetractInput?.value,
+    mode: tpModeSelect?.value || 'auto',
+  });
+  if (!check.ok) {
+    if (tpResultReadout) tpResultReadout.textContent = check.error;
+    return;
+  }
+  await probeTouchPlateZZero(check.params, tpResultReadout);
+}
+
+tpProbeZBtn?.addEventListener('click', () => runMovableTouchPlateProbeZ().catch((err) => {
+  if (tpResultReadout) tpResultReadout.textContent = err.message;
+  if (jobResultEl) jobResultEl.textContent = err.message;
+}));
 
 async function setToolChangeManualZ() {
   if (!(await setZZeroWithCapture(null, { confirm: true }))) return;

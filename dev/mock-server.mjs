@@ -31,6 +31,7 @@ import {
   computeRepeatabilityStats,
   validateProbeConfig,
 } from '../www/lib/probe-config.js';
+import { validateTouchPlateParams } from '../www/lib/touch-plate.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -1215,41 +1216,131 @@ export async function createMockServer(options = {}) {
       }
       if (req.method === 'POST' && pathname === '/api/work-zero/touch-plate') {
         const toolChangeWindow = env.runner.status.state === 'PAUSED' && env.runner.status.toolChangePending && env.runner.status.toolChangeReady;
-        if (!env.toolChangeSettings.touchPlateEnabled) throw new Error('touch plate is not enabled in Tool Change settings');
+        let body = {};
+        try { body = await readJson(req); } catch {}
+        const forceEnable = Boolean(body?.forceEnable);
+        if (!env.toolChangeSettings.touchPlateEnabled && !forceEnable) {
+          throw new Error('touch plate is not enabled in Tool Change settings');
+        }
         if ((!env.frame.trusted && !env.frame.manualWorkFrameValid) || !env.frame.workZeroValid ||
             (env.runner.isActive() && !toolChangeWindow)) {
           throw new Error('an active work frame and idle transport or a ready M6 stop are required before probing Z zero');
         }
         const settings = env.toolChangeSettings;
+        const paramCheck = validateTouchPlateParams({
+          thicknessMm: body?.thicknessMm ?? settings.touchPlateThickness,
+          probeFeedMmMin: body?.probeFeedMmMin ?? settings.touchPlateProbeFeed,
+          probeDistanceMm: body?.probeDistanceMm ?? settings.touchPlateProbeDistance,
+          retractDistanceMm: body?.retractDistanceMm ?? settings.touchPlateRetractDistance,
+          mode: body?.mode ?? 'auto',
+        });
+        if (!paramCheck.ok) {
+          return json(res, 400, { ok: false, error: paramCheck.error });
+        }
+        const tp = paramCheck.params;
+        const effectiveMode = tp.mode === 'auto' ? (env.probe.config.mode || 'native') : tp.mode;
+        const tpPin = env.gpio.pins.find((p) => p.function === 'touch_plate')?.pin
+          ?? (env.probe.config.customInputPin > 0 ? env.probe.config.customInputPin : -1);
+        if (effectiveMode === 'external' || effectiveMode === 'hybrid') {
+          if (tpPin < 0) {
+            return json(res, 400, { ok: false, error: 'External/Hybrid touch-plate probing requires a configured Touch Plate GPIO input' });
+          }
+          const gpioActive = Boolean(env.probe.sim.alreadyTriggered || env.gpio.states[tpPin]?.logicalState);
+          if (gpioActive) {
+            return json(res, 409, { ok: false, error: 'Touch plate sensor is already triggered before probing starts' });
+          }
+          if (env.probe.sim.stuck) {
+            return json(res, 409, { ok: false, error: 'Probe remained triggered after retracting' });
+          }
+        }
         const backend = env.activeBackend();
         const isGrbl = env.controller.activeType === 'grbl';
         const waitCmd = isGrbl ? 'G4 P0' : 'M400';
         const posCmd = isGrbl ? '?' : 'M114';
+        const activeWcs = normalizeWcsSlot(env.wcs?.activeWcs || 'G54');
         const before = backend.execute(posCmd).response;
-        const probeCommand = `G38.2 Z-${settings.touchPlateProbeDistance.toFixed(3)} F${settings.touchPlateProbeFeed.toFixed(1)}`;
-        const commands = ['M5', waitCmd, 'G21', 'G90', 'G54', 'G91', probeCommand, 'G90', waitCmd, posCmd];
-        let result;
-        for (const command of commands) {
-          result = backend.execute(command, { priority: true });
-          if (!result.ok) throw new Error(result.error);
+        const startWorkZ = Number(backend.position?.z ?? 0);
+        let probeCommand = `G38.2 Z-${tp.probeDistanceMm.toFixed(3)} F${tp.probeFeedMmMin.toFixed(1)}`;
+        let stagesCompleted = 1;
+        let contact = '';
+
+        if (effectiveMode === 'external') {
+          const contactTargetZ = Number(env.probe.sim.contactZ ?? -5.0);
+          const neededTravel = startWorkZ - contactTargetZ;
+          if (neededTravel < 0 || neededTravel > tp.probeDistanceMm) {
+            return json(res, 409, { ok: false, error: 'Touch plate was not reached within the configured probe distance' });
+          }
+          probeCommand = 'EXTERNAL_GPIO_STEP_PROBE';
+          for (const cmd of ['M5', waitCmd, 'G21', 'G90', activeWcs]) {
+            const r = backend.execute(cmd, { priority: true });
+            if (!r.ok) throw new Error(r.error);
+          }
+          for (const st of env.probe.config.stages) {
+            backend.execute('G91', { priority: true });
+            backend.execute(`G1 Z-${Number(st.stepMm).toFixed(3)} F${Number(st.feedMmMin).toFixed(0)}`, { priority: true });
+            if (st.retractMm > 0) {
+              backend.execute(`G1 Z${Number(st.retractMm).toFixed(3)} F${Number(env.probe.config.retractFeedMmMin).toFixed(0)}`, { priority: true });
+            }
+            backend.execute('G90', { priority: true });
+          }
+          backend.position.z = contactTargetZ;
+          stagesCompleted = env.probe.config.stages.length;
+          contact = backend.execute(posCmd).response;
+        } else {
+          const commands = ['M5', waitCmd, 'G21', 'G90', activeWcs, 'G91', probeCommand, 'G90', waitCmd, posCmd];
+          let result;
+          for (const command of commands) {
+            result = backend.execute(command, { priority: true });
+            if (!result.ok) throw new Error(result.error);
+          }
+          contact = result.response;
         }
-        const contact = result.response;
+
         const contactMachineZ = backend.machinePosition.z;
-        const zeroCmd = `${isGrbl ? 'G10 L20 P1 Z' : 'G92 Z'}${settings.touchPlateThickness.toFixed(3)}`;
+        const zeroCmd = `${isGrbl ? `G10 L20 P${wcsSlotToPNumber(activeWcs)} Z` : 'G92 Z'}${tp.thicknessMm.toFixed(3)}`;
+        const retractTargetZ = Number((tp.thicknessMm + tp.retractDistanceMm).toFixed(3));
+        let afterRes;
         for (const command of [
           zeroCmd,
-          `G0 Z${(settings.touchPlateThickness + settings.touchPlateRetractDistance).toFixed(3)} F${settings.touchPlateProbeFeed.toFixed(1)}`,
+          `G0 Z${retractTargetZ.toFixed(3)} F${tp.probeFeedMmMin.toFixed(1)}`,
           waitCmd, posCmd,
         ]) {
-          result = backend.execute(command, { priority: true });
-          if (!result.ok) throw new Error(result.error);
+          afterRes = backend.execute(command, { priority: true });
+          if (!afterRes.ok) throw new Error(afterRes.error);
         }
         syncMockFrame(env);
-        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = contactMachineZ - settings.touchPlateThickness;
+        const workZeroMachineZ = Number((contactMachineZ - tp.thicknessMm).toFixed(4));
+        if (env.frame.workZeroMachine) env.frame.workZeroMachine.z = workZeroMachineZ;
         updateMockSafeZ(env);
         env.frame.zeroRevision = env.frame.revision;
         env.runner.markToolChangeZZero('touchplate');
-        return json(res, 200, { ok: true, method: 'touchplate', probeCommand, before, contact, after: result.response, frame: env.frame });
+        env.probe.lastResult = {
+          ok: true,
+          mode: effectiveMode,
+          axis: 'Z',
+          startWorkZ,
+          triggerWorkZ: tp.thicknessMm,
+          triggerMachineZ: contactMachineZ,
+          travelUsedMm: Number(Math.abs(startWorkZ - (contactMachineZ - (env.frame.workZeroMachine?.z || 0) + workZeroMachineZ)).toFixed(4)),
+          stagesCompleted,
+          errorCode: 'NONE',
+          errorMessage: '',
+        };
+        return json(res, 200, {
+          ok: true,
+          method: 'touchplate',
+          probeMode: effectiveMode,
+          plateThicknessMm: tp.thicknessMm,
+          contactMachineZ,
+          workZeroMachineZ,
+          retractTargetZ,
+          stagesCompleted,
+          probeCommand,
+          before,
+          contact,
+          after: afterRes.response,
+          frame: env.frame,
+        });
       }
       if (req.method === 'GET' && pathname === '/api/machine/info') {
         const backend = env.activeBackend();

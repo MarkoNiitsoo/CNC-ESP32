@@ -12005,6 +12005,14 @@ MachineOperationResult performSetZZero(String* beforeOut, String* afterOut) {
   return result;
 }
 
+const ProbeConfig &activeProbeConfig();
+int resolveTouchPlateInputPin();
+bool readTouchPlateSensorActive(int pin);
+void syncHybridProbeOutput();
+void pollGpioInputs();
+void recordTouchPlateProbeResult(ProbeMode mode, float startWorkZ, float triggerWorkZ,
+                                 float triggerMachineZ, float travelUsedMm, uint8_t stages);
+
 void handleTouchPlateZZero() {
   if (operatorStopLatchBlocksMotion()) {
     sendJsonError(409, operatorStopLatch == OperatorStopLatch::EmergencyStopped
@@ -12017,9 +12025,50 @@ void handleTouchPlateZZero() {
     sendJsonError(409, "touch-plate Z zero requires idle Marlin transport or a ready M6 stop");
     return;
   }
-  if (!toolChangeSettings.touchPlateEnabled) {
+  bool forceEnable = false;
+  float thicknessMm = toolChangeSettings.touchPlateThickness;
+  float probeFeedMmMin = toolChangeSettings.touchPlateProbeFeed;
+  float probeDistanceMm = toolChangeSettings.touchPlateProbeDistance;
+  float retractDistanceMm = toolChangeSettings.touchPlateRetractDistance;
+  String requestedMode = "auto";
+  if (server.hasArg("plain") && server.arg("plain").length() > 0) {
+    JsonDocument reqDoc;
+    if (deserializeJson(reqDoc, server.arg("plain")) == DeserializationError::Ok) {
+      forceEnable = reqDoc["forceEnable"] | false;
+      if (reqDoc["thicknessMm"].is<float>() || reqDoc["thicknessMm"].is<int>()) {
+        thicknessMm = reqDoc["thicknessMm"] | thicknessMm;
+      }
+      if (reqDoc["probeFeedMmMin"].is<float>() || reqDoc["probeFeedMmMin"].is<int>()) {
+        probeFeedMmMin = reqDoc["probeFeedMmMin"] | probeFeedMmMin;
+      }
+      if (reqDoc["probeDistanceMm"].is<float>() || reqDoc["probeDistanceMm"].is<int>()) {
+        probeDistanceMm = reqDoc["probeDistanceMm"] | probeDistanceMm;
+      }
+      if (reqDoc["retractDistanceMm"].is<float>() || reqDoc["retractDistanceMm"].is<int>()) {
+        retractDistanceMm = reqDoc["retractDistanceMm"] | retractDistanceMm;
+      }
+      if (reqDoc["mode"].is<const char *>()) {
+        requestedMode = String(reqDoc["mode"].as<const char *>());
+      }
+    }
+  }
+  if (!toolChangeSettings.touchPlateEnabled && !forceEnable) {
     sendJsonError(409, "touch plate is not enabled in Tool Change settings");
     return;
+  }
+  if (thicknessMm < 0.1f || thicknessMm > 100.0f ||
+      probeFeedMmMin < 5.0f || probeFeedMmMin > 1000.0f ||
+      probeDistanceMm < 1.0f || probeDistanceMm > 150.0f ||
+      retractDistanceMm < 0.5f || retractDistanceMm > 50.0f) {
+    sendJsonError(400, "touch-plate values are outside allowed limits");
+    return;
+  }
+  ProbeMode effectiveMode = activeProbeConfig().mode;
+  if (requestedMode != "auto") {
+    if (!ProbeEngine::parseMode(requestedMode.c_str(), effectiveMode)) {
+      sendJsonError(400, "Unsupported touch-plate probe mode");
+      return;
+    }
   }
   if ((!machineFrame.machineValid && !machineFrame.manualWorkFrameValid) || !machineFrame.workZeroValid) {
     sendJsonError(409, "an active homed or manually confirmed work frame is required before probing Z zero");
@@ -12030,10 +12079,10 @@ void handleTouchPlateZZero() {
   String response;
   String contact;
   String after;
-  auto failProbe = [&](const String &message) {
+  auto failProbe = [&](const String &message, int statusCode = 502) {
     String restoreResponse;
     runFrameCommand("G90", restoreResponse);
-    sendJsonError(502, message + ": " + response);
+    sendJsonError(statusCode, message + (response.length() > 0 ? ": " + response : ""));
   };
   const bool isGrbl = (controllerConfigState.activeType == ControllerType::Grbl);
   const char *waitCmd = isGrbl ? "G4 P0" : "M400";
@@ -12057,36 +12106,109 @@ void handleTouchPlateZZero() {
     }
     return out.indexOf('<') >= 0;
   };
+
+  int tpPin = -1;
+  if (effectiveMode == ProbeMode::External || effectiveMode == ProbeMode::Hybrid) {
+    tpPin = resolveTouchPlateInputPin();
+    if (tpPin < 0) {
+      sendJsonError(400, "External/Hybrid touch-plate probing requires a configured Touch Plate GPIO input");
+      return;
+    }
+    pollGpioInputs();
+    if (effectiveMode == ProbeMode::Hybrid) {
+      syncHybridProbeOutput();
+    }
+    if (readTouchPlateSensorActive(tpPin)) {
+      sendJsonError(409, "Touch plate sensor is already triggered before probing starts");
+      return;
+    }
+  }
+
   if (!runFrameCommand("M5", response) || !runFrameCommand(waitCmd, response, 120000) ||
       !runFrameCommand("G21", response) || !runFrameCommand("G90", response) ||
-      !runFrameCommand("G54", response) || !runPosQuery(before)) {
+      !runFrameCommand(wcsSlotToCStr(activeWcsSlot), response) || !runPosQuery(before)) {
     failProbe("Controller did not prepare touch-plate probing");
     return;
   }
-  if (!runFrameCommand("G91", response)) {
-    failProbe("Controller did not enter relative mode for touch-plate probing");
-    return;
+
+  const float startWorkZ = marlinPosition.z;
+  String probeCommand;
+  uint8_t stagesCompleted = 1;
+  float travelUsedMm = 0.0f;
+
+  if (effectiveMode == ProbeMode::External) {
+    ProbeConfig extCfg = activeProbeConfig();
+    extCfg.mode = ProbeMode::External;
+    extCfg.maxTravelMm = probeDistanceMm;
+    extCfg.probeFeedMmMin = probeFeedMmMin;
+    ProbeEngine tpEngine;
+    std::string engErr;
+    if (!tpEngine.start(extCfg, 'Z', marlinPosition.z, machineFrame.machineZ,
+                        readTouchPlateSensorActive(tpPin), false, isGrbl, millis(), engErr)) {
+      sendJsonError(409, String(engErr.c_str()));
+      return;
+    }
+    probeCommand = "EXTERNAL_GPIO_STEP_PROBE";
+    while (tpEngine.isActive()) {
+      const ProbeStepAction act = tpEngine.nextAction();
+      if (act.type != ProbeActionType::SendGcode) break;
+      bool stepOk = true;
+      int pos = 0;
+      while (pos < static_cast<int>(act.gcode.size())) {
+        const int nl = act.gcode.find('\n', pos);
+        const std::string line = (nl == std::string::npos)
+                                     ? act.gcode.substr(pos)
+                                     : act.gcode.substr(pos, nl - pos);
+        if (!line.empty() && !runFrameCommand(line.c_str(), response, 120000)) {
+          stepOk = false;
+          break;
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+      }
+      if (stepOk) stepOk = runFrameCommand(waitCmd, response, 120000) && runPosQuery(contact);
+      pollGpioInputs();
+      tpEngine.onStepResult(stepOk, readTouchPlateSensorActive(tpPin),
+                            marlinPosition.z, machineFrame.machineZ, response.c_str(), millis());
+    }
+    if (tpEngine.state() != ProbeState::Succeeded) {
+      response = tpEngine.result().errorMessage.c_str();
+      failProbe("External touch-plate probing failed", 409);
+      return;
+    }
+    stagesCompleted = tpEngine.result().stagesCompleted;
+    travelUsedMm = tpEngine.result().travelUsedMm;
+  } else {
+    if (!runFrameCommand("G91", response)) {
+      failProbe("Controller did not enter relative mode for touch-plate probing");
+      return;
+    }
+    probeCommand = "G38.2 Z-" + String(probeDistanceMm, 3) +
+                   " F" + String(probeFeedMmMin, 1);
+    if (!runFrameCommand(probeCommand, response, 120000) || !runFrameCommand("G90", response) ||
+        !runFrameCommand(waitCmd, response, 120000) || !runPosQuery(contact)) {
+      failProbe("Touch plate was not reached within the configured probe distance");
+      return;
+    }
+    travelUsedMm = fabsf(startWorkZ - marlinPosition.z);
   }
-  const String probeCommand = "G38.2 Z-" + String(toolChangeSettings.touchPlateProbeDistance, 3) +
-                              " F" + String(toolChangeSettings.touchPlateProbeFeed, 1);
-  if (!runFrameCommand(probeCommand, response, 120000) || !runFrameCommand("G90", response) ||
-      !runFrameCommand(waitCmd, response, 120000) || !runPosQuery(contact)) {
-    failProbe("Touch plate was not reached within the configured probe distance");
-    return;
-  }
+
   const float contactMachineZ = machineFrame.machineZ;
-  const String zeroCommand = (isGrbl ? "G10 L20 P1 Z" : "G92 Z") + String(toolChangeSettings.touchPlateThickness, 3);
-  const float retractTarget = toolChangeSettings.touchPlateThickness + toolChangeSettings.touchPlateRetractDistance;
+  const String zeroCommand = isGrbl
+      ? ("G10 L20 P" + String(wcsSlotToPNumber(activeWcsSlot)) + " Z" + String(thicknessMm, 3))
+      : ("G92 Z" + String(thicknessMm, 3));
+  const float retractTarget = thicknessMm + retractDistanceMm;
   const String retractCommand = "G0 Z" + String(retractTarget, 3) + " F" +
-                                String(toolChangeSettings.touchPlateProbeFeed, 1);
+                                String(probeFeedMmMin, 1);
   if (!runFrameCommand(zeroCommand, response) || !runFrameCommand(retractCommand, response, 120000) ||
       !runFrameCommand(waitCmd, response, 120000) || !runPosQuery(after)) {
     failProbe("Touch-plate Z zero or retract failed");
     return;
   }
 
+  const float workZeroMachineZ = contactMachineZ - thicknessMm;
   if (machineFrame.absoluteFromHome) {
-    machineFrame.workZeroMachineZ = contactMachineZ - toolChangeSettings.touchPlateThickness;
+    machineFrame.workZeroMachineZ = workZeroMachineZ;
   }
   machineFrame.workZeroValid = true;
   machineFrame.updatedAtMs = millis();
@@ -12103,11 +12225,22 @@ void handleTouchPlateZZero() {
     logJobEvent("tool change Z zero completed with touch plate");
   }
   machineFrame.zeroRevision = machineFrame.revision;
+  recordTouchPlateProbeResult(effectiveMode, startWorkZ, thicknessMm, contactMachineZ,
+                              travelUsedMm, stagesCompleted);
   touchPositionStatus();
-  String json = "{\"ok\":true,\"method\":\"touchplate\",\"probeCommand\":\"" +
-                jsonEscape(probeCommand) + "\",\"before\":\"" + jsonEscape(before) +
-                "\",\"contact\":\"" + jsonEscape(contact) + "\",\"after\":\"" +
-                jsonEscape(after) + "\",\"frame\":" + machineFrameJson() + "}";
+  String json = "{\"ok\":true,\"method\":\"touchplate\",\"probeMode\":\"" +
+                String(ProbeEngine::modeToString(effectiveMode)) +
+                "\",\"plateThicknessMm\":" + String(thicknessMm, 3) +
+                ",\"contactMachineZ\":" + String(contactMachineZ, 4) +
+                ",\"workZeroMachineZ\":" + String(workZeroMachineZ, 4) +
+                ",\"retractTargetZ\":" + String(retractTarget, 3) +
+                ",\"stagesCompleted\":" + String(stagesCompleted) +
+                ",\"travelUsedMm\":" + String(travelUsedMm, 4) +
+                ",\"probeCommand\":\"" + jsonEscape(probeCommand) +
+                "\",\"before\":\"" + jsonEscape(before) +
+                "\",\"contact\":\"" + jsonEscape(contact) +
+                "\",\"after\":\"" + jsonEscape(after) +
+                "\",\"frame\":" + machineFrameJson() + "}";
   server.send(200, "application/json", json);
 }
 
@@ -13117,6 +13250,41 @@ Preferences probePrefs;
 uint8_t probeRepeatabilityRemaining = 0;
 uint8_t probeRepeatabilityRequested = 0;
 std::vector<float> probeRepeatabilitySamples;
+
+const ProbeConfig &activeProbeConfig() {
+  return probeConfig;
+}
+
+int resolveProbeInputPin();
+
+int resolveTouchPlateInputPin() {
+  const GpioPinConfig *tp = gpioManager.findConfigByFunction(GpioFunction::TouchPlate);
+  if (tp) return static_cast<int>(tp->pin);
+  return resolveProbeInputPin();
+}
+
+bool readTouchPlateSensorActive(int pin) {
+  if (pin < 0) return false;
+  const GpioRuntimeState *st = gpioManager.getRuntimeState(static_cast<uint8_t>(pin));
+  if (st) return st->logicalState;
+  return digitalRead(static_cast<uint8_t>(pin)) == HIGH;
+}
+
+void recordTouchPlateProbeResult(ProbeMode mode, float startWorkZ, float triggerWorkZ,
+                                 float triggerMachineZ, float travelUsedMm, uint8_t stages) {
+  lastProbeResult = ProbeResult();
+  lastProbeResult.valid = true;
+  lastProbeResult.ok = true;
+  lastProbeResult.mode = mode;
+  lastProbeResult.axis = 'Z';
+  lastProbeResult.startWorkZ = startWorkZ;
+  lastProbeResult.triggerWorkZ = triggerWorkZ;
+  lastProbeResult.triggerMachineZ = triggerMachineZ;
+  lastProbeResult.travelUsedMm = travelUsedMm;
+  lastProbeResult.stagesCompleted = stages;
+  lastProbeResult.timestampMs = millis();
+  lastProbeResult.errorCode = ProbeErrorCode::None;
+}
 
 int resolveProbeInputPin() {
   if (probeConfig.signalSource == ProbeSignalSource::TouchPlate) {

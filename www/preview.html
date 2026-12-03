@@ -203,6 +203,33 @@
             <button id="set-zero-y" type="button" data-requires-live-control>Set Zero Y</button>
           </div>
         </details>
+        <details id="movable-touch-plate-panel" class="advanced-zero-options movable-touch-plate-panel">
+          <summary>Movable Touch Plate – Probe Z</summary>
+          <div class="movable-touch-plate-grid">
+            <label for="tp-thickness-input">Plate thickness (mm)
+              <input id="tp-thickness-input" type="number" min="0.1" max="100" step="0.1" value="19.0">
+            </label>
+            <label for="tp-feed-input">Probe feed (mm/min)
+              <input id="tp-feed-input" type="number" min="5" max="1000" step="5" value="60">
+            </label>
+            <label for="tp-distance-input">Max probe travel (mm)
+              <input id="tp-distance-input" type="number" min="1" max="150" step="1" value="25">
+            </label>
+            <label for="tp-retract-input">Safe retract (mm)
+              <input id="tp-retract-input" type="number" min="0.5" max="50" step="0.5" value="5">
+            </label>
+            <label for="tp-mode-select">Probe mode
+              <select id="tp-mode-select">
+                <option value="auto">Auto (from Probe config)</option>
+                <option value="native">Native Probe</option>
+                <option value="external">External GPIO Probe</option>
+                <option value="hybrid">Hybrid Probe</option>
+              </select>
+            </label>
+            <button id="tp-probe-z-btn" type="button" data-requires-live-control>Probe Z (Touch Plate)</button>
+          </div>
+          <p id="tp-result-readout" class="form-hint" role="status"></p>
+        </details>
         <div id="job-result" class="job-result" role="status"></div>
       </section>
 

@@ -3702,3 +3702,8 @@ No firmware upload is required.
 
 - Universal Probing System (`#probe-settings-panel`, `/api/probe*`) is ready for Native, External, and Hybrid probing plus 3x repeatability testing.
 - Next story: US-05 Movable Touch Plate (`PYR-38`) unifying movable touch-plate Z-zeroing with `ProbeEngine` (Native + External + Hybrid) and safe retract.
+
+## 2026-12-03 handoff: US-05 Movable Touch Plate (PYR-38)
+
+- Movable Touch Plate (`#movable-touch-plate-panel`, `/api/work-zero/touch-plate`) supports Native, External, and Hybrid probing with configurable plate thickness, feed, distance, and safe retract.
+- Next story: US-06 Fixed Tool Length Setter (`PYR-39`) — Stage 2 begins!

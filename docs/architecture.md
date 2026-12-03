@@ -282,3 +282,6 @@ Physical ESP32-CAM/Marlin hardware has not been exercised for the current Phase 
   - `src/probe_engine.h` and `src/probe_engine.cpp` implement `ProbeEngine` with `Native`, `External` (cooperative multi-stage step-wise probing, default `0.5 -> 0.05 -> 0.01 mm`), and `Hybrid` (ESP32 GPIO mirrored to controller probe input via `syncHybridProbeOutput()`) modes.
   - Pre-probe initial-trigger validation, post-retract release verification (`StuckTriggered`), `MaxTravelExceeded` bounds, communication-error abort (`CommError`), Stop preemption (`abortActiveProbe()` in `performJobStop()`), GRBL `[PRB:...]` parsing, and repeatability statistics (`computeRepeatabilityStats`).
   - `www/lib/probe-config.js`, `#probe-settings-panel` in Settings (`www/index.html` / `www/app.js`), and `/api/probe*` parity in `dev/mock-server.mjs`.
+- Movable Touch Plate (`US-05`):
+  - `handleTouchPlateZZero()` in `src/main.cpp` and `dev/mock-server.mjs` now support `Native`, `External` (ESP32 GPIO step-wise via `ProbeEngine`), and `Hybrid` modes, active WCS `G10 L20 P<1..6>` / `G92` thickness compensation, and safe retract to `thicknessMm + retractDistanceMm`.
+  - `www/lib/touch-plate.js` and `#movable-touch-plate-panel` in `www/preview.html` / `www/preview.js` expose configurable thickness, feed, max distance, retract, mode selection, and live result display.

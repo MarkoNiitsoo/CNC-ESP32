@@ -1114,3 +1114,11 @@ Starts a cooperative Z probe (or aborts an active probe). Rejects if the sensor 
 ### `POST /api/probe/repeatability`
 
 Runs `runs` (`2..10`, default `3`) consecutive probes and computes `minMm`, `maxMm`, `meanMm`, `spreadMm`, `stdDevMm`, and `passed` against `repeatabilityToleranceMm`.
+
+## Movable Touch Plate (US-05)
+
+### `POST /api/work-zero/touch-plate`
+
+Accepts optional overrides `{ thicknessMm?, probeFeedMmMin?, probeDistanceMm?, retractDistanceMm?, mode?: "auto" | "native" | "external" | "hybrid", forceEnable?: boolean }`.
+- Supports **Native** (`G38.2`), **External** (cooperative ESP32 GPIO multi-stage step-wise probe via `ProbeEngine` + `TouchPlate` GPIO input), and **Hybrid** modes.
+- Applies plate thickness compensation into the active WCS (`G10 L20 P<1..6> Z<thickness>` on GRBL, `G92 Z<thickness>` on Marlin), retracts safely to `Z = thicknessMm + retractDistanceMm`, updates `machineFrame.workZeroMachineZ` and `zeroRevision`, and returns `{ ok, method, probeMode, plateThicknessMm, contactMachineZ, workZeroMachineZ, retractTargetZ, stagesCompleted, travelUsedMm, probeCommand, before, contact, after, frame }`.
