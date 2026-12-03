@@ -167,6 +167,62 @@
           <p id="gpio-settings-status" class="form-hint">Loading GPIO configuration...</p>
           <div id="gpio-configured-list" class="gpio-configured-list"></div>
         </section>
+        <section id="probe-settings-panel" class="panel probe-settings-panel">
+          <div class="panel-title-row">
+            <div><h2>Universal Probing System</h2><p class="form-hint">Supports Native controller probe, External ESP32 GPIO step-wise probing, and Hybrid relay mode.</p></div>
+            <span id="probe-sensor-badge" class="badge">SENSOR IDLE</span>
+          </div>
+          <div class="device-settings-form">
+            <label for="probe-mode-select">Probe mode
+              <select id="probe-mode-select">
+                <option value="native">Native Probe (Controller PROBE)</option>
+                <option value="external">External Probe (ESP32 GPIO step-wise)</option>
+                <option value="hybrid">Hybrid Probe (ESP32 -> Controller)</option>
+              </select>
+            </label>
+            <label for="probe-source-select">Signal source
+              <select id="probe-source-select">
+                <option value="controller_probe">Controller Probe Input</option>
+                <option value="touch_plate">Touch Plate (GPIO)</option>
+                <option value="tool_setter">Tool Setter (GPIO)</option>
+                <option value="custom_gpio">Custom GPIO Pin</option>
+              </select>
+            </label>
+            <label for="probe-custom-pin">Custom input GPIO
+              <input id="probe-custom-pin" type="number" min="0" max="48" value="0">
+            </label>
+            <label for="probe-hybrid-pin">Hybrid output GPIO
+              <input id="probe-hybrid-pin" type="number" min="0" max="48" value="0">
+            </label>
+            <label for="probe-feed-input">Probe feed (mm/min)
+              <input id="probe-feed-input" type="number" min="5" max="2000" value="100">
+            </label>
+            <label for="probe-max-travel-input">Max travel (mm)
+              <input id="probe-max-travel-input" type="number" min="0.5" max="200" step="0.5" value="30">
+            </label>
+            <label for="probe-retract-input">Final retract (mm)
+              <input id="probe-retract-input" type="number" min="0.2" max="50" step="0.1" value="2">
+            </label>
+            <label for="probe-stage1-step">Stage 1 step (mm)
+              <input id="probe-stage1-step" type="number" min="0.002" max="5" step="0.01" value="0.5">
+            </label>
+            <label for="probe-stage2-step">Stage 2 step (mm)
+              <input id="probe-stage2-step" type="number" min="0.002" max="5" step="0.01" value="0.05">
+            </label>
+            <label for="probe-stage3-step">Stage 3 step (mm)
+              <input id="probe-stage3-step" type="number" min="0.002" max="5" step="0.005" value="0.01">
+            </label>
+            <div class="controller-actions-row">
+              <button id="probe-save-btn" type="button" data-requires-live-control>Save Probe Config</button>
+              <button id="probe-run-btn" type="button" data-requires-live-control>Run Probe Z</button>
+              <button id="probe-abort-btn" type="button" data-requires-live-control>Abort Probe</button>
+              <button id="probe-repeatability-btn" type="button" data-requires-live-control>Repeatability 3x</button>
+            </div>
+          </div>
+          <p id="probe-settings-status" class="form-hint">Loading probe configuration...</p>
+          <div id="probe-last-result" class="probe-result-box"></div>
+          <div id="probe-repeatability-result" class="probe-result-box"></div>
+        </section>
         <section class="panel hardware-info-panel">
           <div class="panel-title-row">
             <div><h2>Hardware Info</h2><p class="form-hint">Cached immediately, refreshed from Marlin M115 while idle.</p></div>

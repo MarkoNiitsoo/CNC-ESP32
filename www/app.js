@@ -46,6 +46,24 @@ const gpioRefreshBtn = document.querySelector('#gpio-refresh-btn');
 const gpioPinWarning = document.querySelector('#gpio-pin-warning');
 const gpioSettingsStatus = document.querySelector('#gpio-settings-status');
 const gpioConfiguredList = document.querySelector('#gpio-configured-list');
+const probeSensorBadge = document.querySelector('#probe-sensor-badge');
+const probeModeSelect = document.querySelector('#probe-mode-select');
+const probeSourceSelect = document.querySelector('#probe-source-select');
+const probeCustomPinInput = document.querySelector('#probe-custom-pin');
+const probeHybridPinInput = document.querySelector('#probe-hybrid-pin');
+const probeFeedInput = document.querySelector('#probe-feed-input');
+const probeMaxTravelInput = document.querySelector('#probe-max-travel-input');
+const probeRetractInput = document.querySelector('#probe-retract-input');
+const probeStage1Input = document.querySelector('#probe-stage1-step');
+const probeStage2Input = document.querySelector('#probe-stage2-step');
+const probeStage3Input = document.querySelector('#probe-stage3-step');
+const probeSaveBtn = document.querySelector('#probe-save-btn');
+const probeRunBtn = document.querySelector('#probe-run-btn');
+const probeAbortBtn = document.querySelector('#probe-abort-btn');
+const probeRepeatabilityBtn = document.querySelector('#probe-repeatability-btn');
+const probeSettingsStatus = document.querySelector('#probe-settings-status');
+const probeLastResultEl = document.querySelector('#probe-last-result');
+const probeRepeatabilityResultEl = document.querySelector('#probe-repeatability-result');
 const refreshMachineConfigButton = document.querySelector('#refresh-machine-config');
 const machineConfigForms = [...document.querySelectorAll('[data-machine-group]')];
 const softwareEndstopStatus = document.querySelector('#software-endstop-status');
@@ -113,6 +131,9 @@ const controllerAdapterPromise = import('/lib/controller-adapter.js');
 const gpioConfigPromise = import('/lib/gpio-config.js');
 let gpioConfigModule = null;
 let gpioState = { boardProfile: 'esp32cam', boardPins: [], pins: [] };
+const probeConfigPromise = import('/lib/probe-config.js');
+let probeConfigModule = null;
+let probeState = null;
 let controllerAdapterModule = null;
 let currentControllerState = null;
 const thumbnailViewMode = document.querySelector('#thumbnail-view-mode');
@@ -1891,10 +1912,159 @@ gpioConfiguredList?.addEventListener('click', async (event) => {
   }
 });
 
+function renderProbeSettings(data) {
+  if (!probeConfigModule || !data) return;
+  probeState = data;
+  const cfg = data.config || probeConfigModule.DEFAULT_PROBE_CONFIG;
+  if (probeSensorBadge) {
+    probeSensorBadge.textContent = data.sensorActive ? 'SENSOR ACTIVE' : 'SENSOR IDLE';
+    probeSensorBadge.classList.toggle('is-active', Boolean(data.sensorActive));
+  }
+  if (probeModeSelect && document.activeElement !== probeModeSelect) probeModeSelect.value = cfg.mode || 'native';
+  if (probeSourceSelect && document.activeElement !== probeSourceSelect) probeSourceSelect.value = cfg.signalSource || 'controller_probe';
+  if (probeCustomPinInput && document.activeElement !== probeCustomPinInput) probeCustomPinInput.value = String(cfg.customInputPin || 0);
+  if (probeHybridPinInput && document.activeElement !== probeHybridPinInput) probeHybridPinInput.value = String(cfg.hybridOutputPin || 0);
+  if (probeFeedInput && document.activeElement !== probeFeedInput) probeFeedInput.value = String(cfg.probeFeedMmMin ?? 100);
+  if (probeMaxTravelInput && document.activeElement !== probeMaxTravelInput) probeMaxTravelInput.value = String(cfg.maxTravelMm ?? 30);
+  if (probeRetractInput && document.activeElement !== probeRetractInput) probeRetractInput.value = String(cfg.retractMm ?? 2);
+  const stages = Array.isArray(cfg.stages) ? cfg.stages : probeConfigModule.DEFAULT_PROBE_STAGES;
+  if (probeStage1Input && stages[0] && document.activeElement !== probeStage1Input) probeStage1Input.value = String(stages[0].stepMm);
+  if (probeStage2Input && stages[1] && document.activeElement !== probeStage2Input) probeStage2Input.value = String(stages[1].stepMm);
+  if (probeStage3Input && stages[2] && document.activeElement !== probeStage3Input) probeStage3Input.value = String(stages[2].stepMm);
+
+  if (probeSettingsStatus) {
+    probeSettingsStatus.textContent = `State: ${data.state || 'idle'} · Mode: ${cfg.mode} · Resolved GPIO: ${data.resolvedPin >= 0 ? `GPIO${data.resolvedPin}` : 'none'}`;
+  }
+  if (probeLastResultEl) {
+    const lr = data.lastResult;
+    probeLastResultEl.textContent = lr
+      ? (lr.ok
+        ? `Last probe (${lr.mode}): Z=${Number(lr.triggerWorkZ).toFixed(4)} mm · travel=${Number(lr.travelUsedMm).toFixed(3)} mm · stages=${lr.stagesCompleted}`
+        : `Last probe failed (${lr.errorCode}): ${lr.errorMessage}`)
+      : 'No probe result recorded yet.';
+  }
+  if (probeRepeatabilityResultEl) {
+    const rep = data.repeatability;
+    probeRepeatabilityResultEl.textContent = rep
+      ? (rep.passed
+        ? `Repeatability PASS (${rep.completedRuns}/${rep.requestedRuns}): spread=${Number(rep.spreadMm).toFixed(4)} mm · stdDev=${Number(rep.stdDevMm).toFixed(4)} mm (tol ${Number(rep.toleranceMm).toFixed(3)} mm)`
+        : `Repeatability FAIL: ${rep.errorMessage || `spread=${Number(rep.spreadMm || 0).toFixed(4)} mm`}`)
+      : '';
+  }
+}
+
+function collectProbeFormConfig() {
+  return {
+    mode: probeModeSelect?.value || 'native',
+    signalSource: probeSourceSelect?.value || 'controller_probe',
+    customInputPin: Number(probeCustomPinInput?.value || 0),
+    hybridOutputPin: Number(probeHybridPinInput?.value || 0),
+    probeFeedMmMin: Number(probeFeedInput?.value || 100),
+    retractFeedMmMin: 200,
+    maxTravelMm: Number(probeMaxTravelInput?.value || 30),
+    retractMm: Number(probeRetractInput?.value || 2),
+    releaseRetractMm: 1.5,
+    repeatabilityToleranceMm: 0.05,
+    stages: [
+      { stepMm: Number(probeStage1Input?.value || 0.5), feedMmMin: 120, retractMm: 1.5 },
+      { stepMm: Number(probeStage2Input?.value || 0.05), feedMmMin: 60, retractMm: 0.5 },
+      { stepMm: Number(probeStage3Input?.value || 0.01), feedMmMin: 30, retractMm: 0 },
+    ],
+  };
+}
+
+async function loadProbeConfig() {
+  if (!probeModeSelect) return null;
+  probeConfigModule ||= await probeConfigPromise.catch(() => null);
+  if (!probeConfigModule) return null;
+  const res = await fetch('/api/probe');
+  const data = await readJson(res);
+  if (res.ok) renderProbeSettings(data);
+  return data;
+}
+
+probeSaveBtn?.addEventListener('click', async () => {
+  probeConfigModule ||= await probeConfigPromise.catch(() => null);
+  if (!probeConfigModule) return;
+  const cfg = collectProbeFormConfig();
+  const check = probeConfigModule.validateProbeConfig(cfg);
+  if (!check.ok) {
+    if (probeSettingsStatus) probeSettingsStatus.textContent = check.error;
+    return;
+  }
+  probeSaveBtn.disabled = true;
+  try {
+    const res = await fetch('/api/probe/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to save probe config');
+    renderProbeSettings(data);
+    if (probeSettingsStatus) probeSettingsStatus.textContent = 'Probe configuration saved.';
+  } catch (err) {
+    if (probeSettingsStatus) probeSettingsStatus.textContent = err.message;
+  } finally {
+    probeSaveBtn.disabled = false;
+  }
+});
+
+probeRunBtn?.addEventListener('click', async () => {
+  probeRunBtn.disabled = true;
+  if (probeSettingsStatus) probeSettingsStatus.textContent = 'Probing Z...';
+  try {
+    const res = await fetch('/api/probe/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) {
+      if (data?.config) renderProbeSettings(data);
+      throw new Error(data.error || 'Probe failed');
+    }
+    renderProbeSettings(data);
+  } catch (err) {
+    if (probeSettingsStatus) probeSettingsStatus.textContent = err.message;
+  } finally {
+    probeRunBtn.disabled = false;
+  }
+});
+
+probeAbortBtn?.addEventListener('click', async () => {
+  try {
+    const res = await fetch('/api/probe/abort', { method: 'POST' });
+    const data = await readJson(res);
+    if (res.ok) renderProbeSettings(data);
+  } catch (err) {
+    if (probeSettingsStatus) probeSettingsStatus.textContent = err.message;
+  }
+});
+
+probeRepeatabilityBtn?.addEventListener('click', async () => {
+  probeRepeatabilityBtn.disabled = true;
+  if (probeSettingsStatus) probeSettingsStatus.textContent = 'Running 3x repeatability test...';
+  try {
+    const res = await fetch('/api/probe/repeatability', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runs: 3 }),
+    });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) {
+      if (data?.config) renderProbeSettings(data);
+      throw new Error(data.error || 'Repeatability test failed');
+    }
+    renderProbeSettings(data);
+  } catch (err) {
+    if (probeSettingsStatus) probeSettingsStatus.textContent = err.message;
+  } finally {
+    probeRepeatabilityBtn.disabled = false;
+  }
+});
+
 async function init() {
   bootingInitialRoute = true;
   controllerAdapterModule = await controllerAdapterPromise.catch(() => null);
   gpioConfigModule = await gpioConfigPromise.catch(() => null);
+  probeConfigModule = await probeConfigPromise.catch(() => null);
   const initialView = await resolveInitialView();
   showView(initialView);
   const motion = await motionSettingsPromise;
@@ -1915,6 +2085,7 @@ async function init() {
   window.CncTelemetry?.start();
   loadControllerConfig().catch(() => {});
   loadGpioConfig().catch(() => {});
+  loadProbeConfig().catch(() => {});
   renderCurrentJob();
   renderModulesLicensePanel();
   await ensureViewData(initialView);
@@ -1941,6 +2112,7 @@ async function ensureViewData(viewName) {
       if (toolChangeSettingsResult) toolChangeSettingsResult.textContent = err.message;
     });
     await loadGpioConfig().catch(() => {});
+    await loadProbeConfig().catch(() => {});
     return;
   }
   if (viewName === 'logs' && !logsLoadedOnce) {

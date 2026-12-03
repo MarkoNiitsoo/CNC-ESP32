@@ -26,6 +26,11 @@ import {
   getBoardPins,
   validatePinList,
 } from '../www/lib/gpio-config.js';
+import {
+  DEFAULT_PROBE_CONFIG,
+  computeRepeatabilityStats,
+  validateProbeConfig,
+} from '../www/lib/probe-config.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -203,6 +208,19 @@ export async function createMockEnvironment(options = {}) {
     pins: [],
     states: {},
   };
+  const probe = {
+    config: { ...DEFAULT_PROBE_CONFIG, stages: DEFAULT_PROBE_CONFIG.stages.map((s) => ({ ...s })) },
+    state: 'idle',
+    lastResult: null,
+    repeatability: null,
+    sim: {
+      contactZ: -5.0,
+      alreadyTriggered: false,
+      stuck: false,
+      commError: false,
+      noiseMm: 0.004,
+    },
+  };
   const frame = {
     machine: null, work: { ...activeBackend().position }, positionValid: true, workZeroMachine: null,
     homedAxes: { x: false, y: false, z: false }, homingEpoch: 0, homingSessionId: '',
@@ -252,7 +270,7 @@ export async function createMockEnvironment(options = {}) {
   };
   return {
     projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, grbl, controller, activeBackend,
-    wcs, gpio, runner, frame, jog, device, marlinLog,
+    wcs, gpio, probe, runner, frame, jog, device, marlinLog,
     toolChangeSettings, recoveryCheckpoint, operator, license, startedAt: Date.now(),
   };
 }
@@ -1666,6 +1684,222 @@ export async function createMockServer(options = {}) {
           boardPins: getBoardPins(env.gpio.boardProfile),
           pins: env.gpio.pins.map((p) => ({ ...p, state: env.gpio.states[p.pin] })),
         });
+      }
+      function resolveMockProbePin() {
+        const src = env.probe.config.signalSource;
+        if (src === 'touch_plate') return env.gpio.pins.find((p) => p.function === 'touch_plate')?.pin ?? -1;
+        if (src === 'tool_setter') return env.gpio.pins.find((p) => p.function === 'tool_setter')?.pin ?? -1;
+        if (src === 'custom_gpio') return env.probe.config.customInputPin > 0 ? env.probe.config.customInputPin : -1;
+        return -1;
+      }
+      function readMockProbeActive() {
+        if (env.probe.sim.alreadyTriggered) return true;
+        const pin = resolveMockProbePin();
+        if (pin >= 0 && env.gpio.states[pin]) return Boolean(env.gpio.states[pin].logicalState);
+        return false;
+      }
+      function runMockProbeSingle(noiseOffset = 0) {
+        const cfg = env.probe.config;
+        const backend = env.activeBackend();
+        const startWorkZ = Number(backend.position?.z ?? 0);
+        if (readMockProbeActive()) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: startWorkZ,
+            travelUsedMm: 0,
+            stagesCompleted: 0,
+            errorCode: 'ALREADY_TRIGGERED',
+            errorMessage: 'Probe sensor is already triggered before probing starts',
+          };
+          return { ok: false, status: 409, result: env.probe.lastResult };
+        }
+        if ((cfg.mode === 'external' || cfg.mode === 'hybrid') && resolveMockProbePin() < 0) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: startWorkZ,
+            travelUsedMm: 0,
+            stagesCompleted: 0,
+            errorCode: 'NO_GPIO_CONFIGURED',
+            errorMessage: 'External/Hybrid probe requires a configured GPIO input pin',
+          };
+          return { ok: false, status: 400, result: env.probe.lastResult };
+        }
+        if (cfg.mode === 'native' && !controllerCapabilitiesFor(env.controller.activeType).nativeProbe) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: startWorkZ,
+            travelUsedMm: 0,
+            stagesCompleted: 0,
+            errorCode: 'NATIVE_UNSUPPORTED',
+            errorMessage: 'Active controller does not support native probing',
+          };
+          return { ok: false, status: 409, result: env.probe.lastResult };
+        }
+        if (env.probe.sim.commError) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: startWorkZ,
+            travelUsedMm: 0,
+            stagesCompleted: 0,
+            errorCode: 'COMM_ERROR',
+            errorMessage: 'Controller communication failed during probing',
+          };
+          return { ok: false, status: 502, result: env.probe.lastResult };
+        }
+        const targetZ = Number(env.probe.sim.contactZ) + noiseOffset;
+        const neededTravel = startWorkZ - targetZ;
+        if (neededTravel < 0 || neededTravel > cfg.maxTravelMm) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: startWorkZ,
+            travelUsedMm: cfg.maxTravelMm,
+            stagesCompleted: 0,
+            errorCode: 'MAX_TRAVEL_EXCEEDED',
+            errorMessage: 'Max probe travel exceeded without contact',
+          };
+          return { ok: false, status: 409, result: env.probe.lastResult };
+        }
+        if (env.probe.sim.stuck) {
+          env.probe.state = 'failed';
+          env.probe.lastResult = {
+            ok: false,
+            mode: cfg.mode,
+            axis: 'Z',
+            startWorkZ,
+            triggerWorkZ: targetZ,
+            travelUsedMm: neededTravel,
+            stagesCompleted: 1,
+            errorCode: 'STUCK_TRIGGERED',
+            errorMessage: 'Probe remained triggered after retracting',
+          };
+          return { ok: false, status: 409, result: env.probe.lastResult };
+        }
+        if (cfg.mode === 'native' || cfg.mode === 'hybrid') {
+          backend.execute('G91');
+          backend.execute(`G38.2 Z-${Number(cfg.maxTravelMm).toFixed(3)} F${Number(cfg.probeFeedMmMin).toFixed(0)}`);
+          backend.execute('G90');
+        } else {
+          for (const st of cfg.stages) {
+            backend.execute('G91');
+            backend.execute(`G1 Z-${Number(st.stepMm).toFixed(3)} F${Number(st.feedMmMin).toFixed(0)}`);
+            if (st.retractMm > 0) {
+              backend.execute(`G1 Z${Number(st.retractMm).toFixed(3)} F${Number(cfg.retractFeedMmMin).toFixed(0)}`);
+            }
+            backend.execute('G90');
+          }
+        }
+        backend.position.z = Number((targetZ + Number(cfg.retractMm)).toFixed(4));
+        syncMockFrame(env);
+        env.probe.state = 'succeeded';
+        env.probe.lastResult = {
+          ok: true,
+          mode: cfg.mode,
+          axis: 'Z',
+          startWorkZ,
+          triggerWorkZ: Number(targetZ.toFixed(4)),
+          triggerMachineZ: Number((targetZ + (env.frame.workZeroMachine?.z || 0)).toFixed(4)),
+          travelUsedMm: Number(neededTravel.toFixed(4)),
+          stagesCompleted: cfg.mode === 'external' ? cfg.stages.length : 1,
+          errorCode: 'NONE',
+          errorMessage: '',
+        };
+        return { ok: true, status: 200, result: env.probe.lastResult };
+      }
+      function mockProbeResponse() {
+        return {
+          ok: true,
+          state: env.probe.state,
+          sensorActive: readMockProbeActive(),
+          resolvedPin: resolveMockProbePin(),
+          config: env.probe.config,
+          lastResult: env.probe.lastResult,
+          repeatability: env.probe.repeatability,
+        };
+      }
+      if (req.method === 'GET' && pathname === '/api/probe') {
+        return json(res, 200, mockProbeResponse());
+      }
+      if (req.method === 'POST' && pathname === '/api/probe/config') {
+        const body = await readJson(req);
+        const merged = { ...env.probe.config, ...body };
+        const check = validateProbeConfig(merged);
+        if (!check.ok) {
+          return json(res, 400, { ok: false, error: check.error });
+        }
+        env.probe.config = check.config;
+        await env.sd.mkdir('/esp32-cnc').catch(() => {});
+        await env.sd.writeText('/esp32-cnc/probe.json', JSON.stringify(env.probe.config, null, 2), { overwrite: true });
+        return json(res, 200, mockProbeResponse());
+      }
+      if (req.method === 'POST' && pathname === '/api/probe/run') {
+        if (env.runner.isActive() || env.jog.state !== 'IDLE') {
+          return json(res, 409, { ok: false, error: 'probing requires idle controller transport' });
+        }
+        const out = runMockProbeSingle(0);
+        if (!out.ok) {
+          return json(res, out.status, { ok: false, error: out.result.errorMessage, ...mockProbeResponse() });
+        }
+        return json(res, 200, mockProbeResponse());
+      }
+      if (req.method === 'POST' && pathname === '/api/probe/abort') {
+        env.probe.state = 'aborted';
+        env.probe.lastResult = {
+          ...(env.probe.lastResult || {}),
+          ok: false,
+          errorCode: 'ABORTED',
+          errorMessage: 'Aborted by user',
+        };
+        return json(res, 200, mockProbeResponse());
+      }
+      if (req.method === 'POST' && pathname === '/api/probe/repeatability') {
+        const body = await readJson(req);
+        const runs = Number(body.runs ?? 3);
+        if (!Number.isInteger(runs) || runs < 2 || runs > 10) {
+          return json(res, 400, { ok: false, error: 'runs must be between 2 and 10' });
+        }
+        const samples = [];
+        for (let i = 0; i < runs; ++i) {
+          const jitter = (i % 2 === 0 ? 1 : -1) * Number(env.probe.sim.noiseMm || 0) * 0.5;
+          const out = runMockProbeSingle(jitter);
+          if (!out.ok) {
+            env.probe.repeatability = {
+              passed: false,
+              requestedRuns: runs,
+              completedRuns: samples.length,
+              samplesMm: samples,
+              errorMessage: out.result.errorMessage,
+            };
+            return json(res, out.status, { ok: false, error: out.result.errorMessage, ...mockProbeResponse() });
+          }
+          samples.push(out.result.triggerWorkZ);
+        }
+        env.probe.repeatability = computeRepeatabilityStats(samples, env.probe.config.repeatabilityToleranceMm);
+        return json(res, 200, mockProbeResponse());
+      }
+      if (req.method === 'POST' && pathname === '/api/probe/simulate') {
+        const body = await readJson(req);
+        Object.assign(env.probe.sim, body || {});
+        return json(res, 200, { ok: true, sim: env.probe.sim, ...mockProbeResponse() });
       }
       if (req.method === 'GET' && pathname === '/api/jog/status') {
         const age = env.jog.lastUpdateAt ? Date.now() - env.jog.lastUpdateAt : 0;

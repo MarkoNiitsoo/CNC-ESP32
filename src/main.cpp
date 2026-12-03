@@ -27,6 +27,7 @@
 #include "controller_adapter.h"
 #include "work_coordinates.h"
 #include "gpio_manager.h"
+#include "probe_engine.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -59,6 +60,9 @@ constexpr size_t kMaxWorkAreas = 16;
 constexpr const char *kGpioPrefsNamespace = "gpio";
 constexpr const char *kGpioConfigPath = "/esp32-cnc/gpio.json";
 constexpr uint32_t kGpioPollIntervalMs = 10;
+constexpr const char *kProbePrefsNamespace = "probe";
+constexpr const char *kProbeConfigPath = "/esp32-cnc/probe.json";
+constexpr const char *kProbeLastResultPath = "/esp32-cnc/probe-last.json";
 constexpr const char *kToolChangePrefsNamespace = "toolchange";
 constexpr const char *kRecoveryPrefsNamespace = "recovery";
 constexpr const char *kRecoveryPrefsActiveJobKey = "activeJob";
@@ -10588,9 +10592,11 @@ void handlePausedManualInterruption() {
 }
 
 void applyAllGpioHardwareSafe();
+void abortActiveProbe(const char *reason);
 
 MachineOperationResult performJobStop() {
   applyAllGpioHardwareSafe();
+  abortActiveProbe("Aborted by Stop");
   if (jobStartCommandActive()) {
     // Stop during PREPARING: cancel the in-flight job.start with one terminal
     // ABORTED_BY_STOP result. The stop sequence below replaces the preamble
@@ -12970,6 +12976,8 @@ void loadGpioConfig() {
   gpioManager.clearConfigurations();
 }
 
+void syncHybridProbeOutput();
+
 void pollGpioInputs() {
   const uint32_t nowMs = millis();
   if (static_cast<uint32_t>(nowMs - lastGpioPollMs) < kGpioPollIntervalMs) {
@@ -12983,6 +12991,7 @@ void pollGpioInputs() {
       gpioManager.updateAnalogInput(cfg.pin, static_cast<uint16_t>(analogRead(cfg.pin)));
     }
   }
+  syncHybridProbeOutput();
 }
 
 String gpioStateJson() {
@@ -13098,6 +13107,384 @@ void handleGpioTestPost() {
 void handleGpioSafePost() {
   applyAllGpioHardwareSafe();
   server.send(200, "application/json", gpioStateJson());
+}
+
+ProbeConfig probeConfig = ProbeEngine::defaultConfig();
+ProbeEngine probeEngine;
+ProbeResult lastProbeResult;
+ProbeRepeatabilityReport lastRepeatabilityReport;
+Preferences probePrefs;
+uint8_t probeRepeatabilityRemaining = 0;
+uint8_t probeRepeatabilityRequested = 0;
+std::vector<float> probeRepeatabilitySamples;
+
+int resolveProbeInputPin() {
+  if (probeConfig.signalSource == ProbeSignalSource::TouchPlate) {
+    const GpioPinConfig *c = gpioManager.findConfigByFunction(GpioFunction::TouchPlate);
+    return c ? static_cast<int>(c->pin) : -1;
+  }
+  if (probeConfig.signalSource == ProbeSignalSource::ToolSetter) {
+    const GpioPinConfig *c = gpioManager.findConfigByFunction(GpioFunction::ToolSetter);
+    return c ? static_cast<int>(c->pin) : -1;
+  }
+  if (probeConfig.signalSource == ProbeSignalSource::CustomGpio) {
+    return probeConfig.customInputPin > 0 ? static_cast<int>(probeConfig.customInputPin) : -1;
+  }
+  return -1;
+}
+
+bool readProbeSensorActive() {
+  const int pin = resolveProbeInputPin();
+  if (pin < 0) return false;
+  const GpioRuntimeState *st = gpioManager.getRuntimeState(static_cast<uint8_t>(pin));
+  if (st) return st->logicalState;
+  return digitalRead(static_cast<uint8_t>(pin)) == HIGH;
+}
+
+void syncHybridProbeOutput() {
+  if (probeConfig.mode != ProbeMode::Hybrid || probeConfig.hybridOutputPin == 0) {
+    return;
+  }
+  const bool active = readProbeSensorActive();
+  const bool level = probeConfig.hybridOutputActiveLow ? !active : active;
+  digitalWrite(probeConfig.hybridOutputPin, level ? HIGH : LOW);
+  pinMode(probeConfig.hybridOutputPin, OUTPUT);
+}
+
+void abortActiveProbe(const char *reason) {
+  probeRepeatabilityRemaining = 0;
+  probeRepeatabilitySamples.clear();
+  if (probeEngine.isActive()) {
+    probeEngine.abort(reason ? reason : "Aborted", millis());
+    lastProbeResult = probeEngine.result();
+  }
+}
+
+void serializeProbeConfigToDoc(JsonDocument &doc) {
+  doc["mode"] = ProbeEngine::modeToString(probeConfig.mode);
+  doc["signalSource"] = ProbeEngine::signalSourceToString(probeConfig.signalSource);
+  doc["customInputPin"] = probeConfig.customInputPin;
+  doc["hybridOutputPin"] = probeConfig.hybridOutputPin;
+  doc["hybridOutputActiveLow"] = probeConfig.hybridOutputActiveLow;
+  doc["probeFeedMmMin"] = probeConfig.probeFeedMmMin;
+  doc["retractFeedMmMin"] = probeConfig.retractFeedMmMin;
+  doc["maxTravelMm"] = probeConfig.maxTravelMm;
+  doc["retractMm"] = probeConfig.retractMm;
+  doc["releaseRetractMm"] = probeConfig.releaseRetractMm;
+  doc["repeatabilityToleranceMm"] = probeConfig.repeatabilityToleranceMm;
+  JsonArray stages = doc["stages"].to<JsonArray>();
+  for (const auto &st : probeConfig.stages) {
+    JsonObject s = stages.add<JsonObject>();
+    s["stepMm"] = st.stepMm;
+    s["feedMmMin"] = st.feedMmMin;
+    s["retractMm"] = st.retractMm;
+  }
+}
+
+bool applyProbeConfigFromDoc(const JsonDocument &doc, std::string &errOut) {
+  ProbeConfig next = probeConfig;
+  if (doc["mode"].is<const char *>()) {
+    if (!ProbeEngine::parseMode(doc["mode"].as<const char *>(), next.mode)) {
+      errOut = "Unsupported probe mode";
+      return false;
+    }
+  }
+  if (doc["signalSource"].is<const char *>()) {
+    if (!ProbeEngine::parseSignalSource(doc["signalSource"].as<const char *>(), next.signalSource)) {
+      errOut = "Unsupported probe signalSource";
+      return false;
+    }
+  }
+  if (doc["customInputPin"].is<int>()) next.customInputPin = static_cast<uint8_t>(doc["customInputPin"] | 0);
+  if (doc["hybridOutputPin"].is<int>()) next.hybridOutputPin = static_cast<uint8_t>(doc["hybridOutputPin"] | 0);
+  if (doc["hybridOutputActiveLow"].is<bool>()) next.hybridOutputActiveLow = doc["hybridOutputActiveLow"] | false;
+  if (doc["probeFeedMmMin"].is<float>() || doc["probeFeedMmMin"].is<int>()) next.probeFeedMmMin = doc["probeFeedMmMin"] | 100.0f;
+  if (doc["retractFeedMmMin"].is<float>() || doc["retractFeedMmMin"].is<int>()) next.retractFeedMmMin = doc["retractFeedMmMin"] | 200.0f;
+  if (doc["maxTravelMm"].is<float>() || doc["maxTravelMm"].is<int>()) next.maxTravelMm = doc["maxTravelMm"] | 30.0f;
+  if (doc["retractMm"].is<float>() || doc["retractMm"].is<int>()) next.retractMm = doc["retractMm"] | 2.0f;
+  if (doc["releaseRetractMm"].is<float>() || doc["releaseRetractMm"].is<int>()) next.releaseRetractMm = doc["releaseRetractMm"] | 1.5f;
+  if (doc["repeatabilityToleranceMm"].is<float>() || doc["repeatabilityToleranceMm"].is<int>()) {
+    next.repeatabilityToleranceMm = doc["repeatabilityToleranceMm"] | 0.05f;
+  }
+  if (doc["stages"].is<JsonArrayConst>()) {
+    next.stages.clear();
+    for (JsonObjectConst s : doc["stages"].as<JsonArrayConst>()) {
+      next.stages.push_back(ProbeStage(
+          s["stepMm"] | 0.5f,
+          s["feedMmMin"] | 100.0f,
+          s["retractMm"] | 1.0f));
+    }
+  }
+  if (!ProbeEngine::validateConfig(next, errOut)) {
+    return false;
+  }
+  probeConfig = next;
+  return true;
+}
+
+void saveProbeConfig() {
+  JsonDocument doc;
+  serializeProbeConfigToDoc(doc);
+  String serialized;
+  serializeJson(doc, serialized);
+  if (probePrefs.begin(kProbePrefsNamespace, false)) {
+    probePrefs.putString("cfg", serialized);
+    probePrefs.end();
+  }
+  if (sdMounted) {
+    if (!SD_MMC.exists("/esp32-cnc")) SD_MMC.mkdir("/esp32-cnc");
+    File f = SD_MMC.open(kProbeConfigPath, FILE_WRITE);
+    if (f) {
+      f.print(serialized);
+      f.close();
+    }
+  }
+}
+
+void loadProbeConfig() {
+  String raw;
+  if (probePrefs.begin(kProbePrefsNamespace, true)) {
+    raw = probePrefs.getString("cfg", "");
+    probePrefs.end();
+  }
+  if (raw.length() == 0 && sdMounted && SD_MMC.exists(kProbeConfigPath)) {
+    File f = SD_MMC.open(kProbeConfigPath, FILE_READ);
+    if (f) {
+      raw = f.readString();
+      f.close();
+    }
+  }
+  if (raw.length() > 0) {
+    JsonDocument doc;
+    if (deserializeJson(doc, raw) == DeserializationError::Ok) {
+      std::string err;
+      if (applyProbeConfigFromDoc(doc, err)) {
+        return;
+      }
+      logSystemEvent("Probe config rejected on load: " + String(err.c_str()));
+    }
+  }
+  probeConfig = ProbeEngine::defaultConfig();
+}
+
+void processProbeEngine() {
+  if (!probeEngine.isActive()) return;
+  const ProbeStepAction act = probeEngine.nextAction();
+  if (act.type != ProbeActionType::SendGcode) return;
+
+  String resp;
+  bool commOk = true;
+  int startIdx = 0;
+  while (startIdx < static_cast<int>(act.gcode.size())) {
+    const int nl = act.gcode.find('\n', startIdx);
+    const std::string line = (nl == std::string::npos)
+                                 ? act.gcode.substr(startIdx)
+                                 : act.gcode.substr(startIdx, nl - startIdx);
+    if (!line.empty()) {
+      String cmdResp;
+      if (!sendMarlinControlCommand(line.c_str(), cmdResp)) {
+        commOk = false;
+        resp = cmdResp;
+        break;
+      }
+      resp += cmdResp + "\n";
+    }
+    if (nl == std::string::npos) break;
+    startIdx = nl + 1;
+  }
+
+  if (commOk && controllerConfigState.activeType != ControllerType::Grbl) {
+    String m400Resp;
+    if (!sendMarlinControlCommand("M400", m400Resp)) {
+      commOk = false;
+    }
+  }
+  if (commOk) {
+    String posResp;
+    queryControllerPositionNow(posResp);
+    touchPositionStatus();
+  }
+
+  pollGpioInputs();
+  const bool sensorActive = readProbeSensorActive();
+  probeEngine.onStepResult(commOk, sensorActive, marlinPosition.z,
+                           machineFrame.machineZ, resp.c_str(), millis());
+
+  if (!probeEngine.isActive()) {
+    lastProbeResult = probeEngine.result();
+    if (probeRepeatabilityRemaining > 0) {
+      if (lastProbeResult.ok) {
+        probeRepeatabilitySamples.push_back(lastProbeResult.triggerWorkZ);
+        --probeRepeatabilityRemaining;
+        if (probeRepeatabilityRemaining > 0) {
+          std::string nextErr;
+          const bool isGrbl = controllerConfigState.activeType == ControllerType::Grbl;
+          if (!probeEngine.start(probeConfig, 'Z', marlinPosition.z, machineFrame.machineZ,
+                                 readProbeSensorActive(), activeControllerAdapter().defaultCapabilities().nativeProbe,
+                                 isGrbl, millis(), nextErr)) {
+            probeRepeatabilityRemaining = 0;
+            lastRepeatabilityReport = ProbeEngine::computeRepeatabilityStats(
+                probeRepeatabilitySamples, probeConfig.repeatabilityToleranceMm);
+            lastRepeatabilityReport.requestedRuns = probeRepeatabilityRequested;
+            lastRepeatabilityReport.passed = false;
+            lastRepeatabilityReport.errorMessage = nextErr;
+          }
+        } else {
+          lastRepeatabilityReport = ProbeEngine::computeRepeatabilityStats(
+              probeRepeatabilitySamples, probeConfig.repeatabilityToleranceMm);
+          lastRepeatabilityReport.requestedRuns = probeRepeatabilityRequested;
+        }
+      } else {
+        probeRepeatabilityRemaining = 0;
+        lastRepeatabilityReport = ProbeEngine::computeRepeatabilityStats(
+            probeRepeatabilitySamples, probeConfig.repeatabilityToleranceMm);
+        lastRepeatabilityReport.requestedRuns = probeRepeatabilityRequested;
+        lastRepeatabilityReport.passed = false;
+        lastRepeatabilityReport.errorMessage = lastProbeResult.errorMessage;
+      }
+    }
+  }
+}
+
+String probeStateJson() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["state"] = ProbeEngine::stateToString(probeEngine.state());
+  doc["sensorActive"] = readProbeSensorActive();
+  doc["resolvedPin"] = resolveProbeInputPin();
+  JsonObject cfgObj = doc["config"].to<JsonObject>();
+  cfgObj["mode"] = ProbeEngine::modeToString(probeConfig.mode);
+  cfgObj["signalSource"] = ProbeEngine::signalSourceToString(probeConfig.signalSource);
+  cfgObj["customInputPin"] = probeConfig.customInputPin;
+  cfgObj["hybridOutputPin"] = probeConfig.hybridOutputPin;
+  cfgObj["hybridOutputActiveLow"] = probeConfig.hybridOutputActiveLow;
+  cfgObj["probeFeedMmMin"] = probeConfig.probeFeedMmMin;
+  cfgObj["retractFeedMmMin"] = probeConfig.retractFeedMmMin;
+  cfgObj["maxTravelMm"] = probeConfig.maxTravelMm;
+  cfgObj["retractMm"] = probeConfig.retractMm;
+  cfgObj["releaseRetractMm"] = probeConfig.releaseRetractMm;
+  cfgObj["repeatabilityToleranceMm"] = probeConfig.repeatabilityToleranceMm;
+  JsonArray stages = cfgObj["stages"].to<JsonArray>();
+  for (const auto &st : probeConfig.stages) {
+    JsonObject s = stages.add<JsonObject>();
+    s["stepMm"] = st.stepMm;
+    s["feedMmMin"] = st.feedMmMin;
+    s["retractMm"] = st.retractMm;
+  }
+
+  if (lastProbeResult.valid) {
+    JsonObject lr = doc["lastResult"].to<JsonObject>();
+    lr["ok"] = lastProbeResult.ok;
+    lr["mode"] = ProbeEngine::modeToString(lastProbeResult.mode);
+    lr["axis"] = String(lastProbeResult.axis);
+    lr["startWorkZ"] = lastProbeResult.startWorkZ;
+    lr["triggerWorkZ"] = lastProbeResult.triggerWorkZ;
+    lr["triggerMachineZ"] = lastProbeResult.triggerMachineZ;
+    lr["travelUsedMm"] = lastProbeResult.travelUsedMm;
+    lr["stagesCompleted"] = lastProbeResult.stagesCompleted;
+    lr["errorCode"] = ProbeEngine::errorCodeToString(lastProbeResult.errorCode);
+    lr["errorMessage"] = lastProbeResult.errorMessage.c_str();
+  }
+  if (lastRepeatabilityReport.valid) {
+    JsonObject rep = doc["repeatability"].to<JsonObject>();
+    rep["passed"] = lastRepeatabilityReport.passed;
+    rep["requestedRuns"] = lastRepeatabilityReport.requestedRuns;
+    rep["completedRuns"] = lastRepeatabilityReport.completedRuns;
+    rep["minMm"] = lastRepeatabilityReport.minMm;
+    rep["maxMm"] = lastRepeatabilityReport.maxMm;
+    rep["meanMm"] = lastRepeatabilityReport.meanMm;
+    rep["spreadMm"] = lastRepeatabilityReport.spreadMm;
+    rep["stdDevMm"] = lastRepeatabilityReport.stdDevMm;
+    rep["toleranceMm"] = lastRepeatabilityReport.toleranceMm;
+    if (!lastRepeatabilityReport.errorMessage.empty()) {
+      rep["errorMessage"] = lastRepeatabilityReport.errorMessage.c_str();
+    }
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+void handleProbeGet() {
+  server.send(200, "application/json", probeStateJson());
+}
+
+void handleProbeConfigPost() {
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON");
+    return;
+  }
+  std::string err;
+  if (!applyProbeConfigFromDoc(doc, err)) {
+    sendJsonError(400, String(err.c_str()));
+    return;
+  }
+  saveProbeConfig();
+  server.send(200, "application/json", probeStateJson());
+}
+
+void handleProbeRunPost() {
+  if (operatorStopLatchBlocksMotion() || machineFrameControlBusy() || probeEngine.isActive()) {
+    sendJsonError(409, "probing requires idle controller transport");
+    return;
+  }
+  if ((probeConfig.mode == ProbeMode::External || probeConfig.mode == ProbeMode::Hybrid) &&
+      resolveProbeInputPin() < 0) {
+    sendJsonError(400, "External/Hybrid probe requires a configured GPIO input pin");
+    return;
+  }
+  std::string err;
+  const bool isGrbl = controllerConfigState.activeType == ControllerType::Grbl;
+  if (!probeEngine.start(probeConfig, 'Z', marlinPosition.z, machineFrame.machineZ,
+                         readProbeSensorActive(), activeControllerAdapter().defaultCapabilities().nativeProbe,
+                         isGrbl, millis(), err)) {
+    lastProbeResult = probeEngine.result();
+    sendJsonError(409, String(err.c_str()));
+    return;
+  }
+  server.send(202, "application/json", probeStateJson());
+}
+
+void handleProbeAbortPost() {
+  abortActiveProbe("Aborted by user");
+  server.send(200, "application/json", probeStateJson());
+}
+
+void handleProbeRepeatabilityPost() {
+  if (operatorStopLatchBlocksMotion() || machineFrameControlBusy() || probeEngine.isActive()) {
+    sendJsonError(409, "repeatability test requires idle controller transport");
+    return;
+  }
+  uint8_t runs = 3;
+  if (server.hasArg("plain")) {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok) {
+      runs = static_cast<uint8_t>(doc["runs"] | 3);
+    }
+  }
+  if (runs < 2 || runs > 10) {
+    sendJsonError(400, "runs must be between 2 and 10");
+    return;
+  }
+  probeRepeatabilitySamples.clear();
+  probeRepeatabilityRequested = runs;
+  probeRepeatabilityRemaining = runs;
+  std::string err;
+  const bool isGrbl = controllerConfigState.activeType == ControllerType::Grbl;
+  if (!probeEngine.start(probeConfig, 'Z', marlinPosition.z, machineFrame.machineZ,
+                         readProbeSensorActive(), activeControllerAdapter().defaultCapabilities().nativeProbe,
+                         isGrbl, millis(), err)) {
+    probeRepeatabilityRemaining = 0;
+    lastProbeResult = probeEngine.result();
+    sendJsonError(409, String(err.c_str()));
+    return;
+  }
+  server.send(202, "application/json", probeStateJson());
 }
 
 void handleUpdatePage() {
@@ -13607,6 +13994,11 @@ void startHttpServer() {
   operatorRoute("/api/gpio/config", HTTP_POST, handleGpioConfigPost);
   operatorRoute("/api/gpio/test", HTTP_POST, handleGpioTestPost);
   operatorRoute("/api/gpio/safe", HTTP_POST, handleGpioSafePost);
+  httpRoute("/api/probe", HTTP_GET, handleProbeGet);
+  operatorRoute("/api/probe/config", HTTP_POST, handleProbeConfigPost);
+  operatorRoute("/api/probe/run", HTTP_POST, handleProbeRunPost);
+  operatorRoute("/api/probe/abort", HTTP_POST, handleProbeAbortPost);
+  operatorRoute("/api/probe/repeatability", HTTP_POST, handleProbeRepeatabilityPost);
   httpRoute("/update", HTTP_GET, handleUpdatePage);
   server.on("/api/update", HTTP_POST,
             []() { logHttpRequest(); if (!operatorClaimRequiredSetting || requireOperatorControl()) handleUpdateComplete(); },
@@ -13722,6 +14114,7 @@ void setup() {
                  " tier=" + licenseState.tier);
   loadOperatorSettings();
   loadGpioConfig();
+  loadProbeConfig();
   const bool operatorSecurityConfigured = operatorPinHash.length() > 0;
   logSystemEvent("Operator settings loaded configured=" +
                  String(operatorSecurityConfigured ? "true" : "false"));
@@ -13801,6 +14194,7 @@ void processWifiStaReconnect() {
 void loop() {
   server.handleClient();
   pollGpioInputs();
+  processProbeEngine();
   processWsCommandQueue();
   processMachineOperation();
   stageTelemetryUpdates();

@@ -3968,3 +3968,10 @@ The following legacy endpoints and assumptions are retained temporarily during P
 - Integrated into `src/main.cpp` with `/api/gpio`, `/api/gpio/config`, `/api/gpio/test`, `/api/gpio/safe`, NVS `"gpio"` + SD `/esp32-cnc/gpio.json` persistence, 10 ms input polling, glitch-free output init, and safe-off on boot and `performJobStop()`.
 - Added `www/lib/gpio-config.js`, `dev/mock-server.mjs` `/api/gpio*` routes, and `#gpio-settings-panel` in `www/index.html` / `www/app.js` / `www/style.css`.
 - Verification: `pio test -e native` 48/48 passed (`test_gpio_manager` 6/6), `npm test` 95/95 files (995/995 tests) passed, `pio run -e esp32cam` SUCCESS (RAM 30.0%, Flash 83.8%).
+
+## 2026-12-03: US-04 Universal Probing System (PYR-37)
+
+- Implemented `src/probe_engine.h/.cpp` supporting Native, External (multi-stage step-wise `0.5 -> 0.05 -> 0.01 mm`), and Hybrid probing modes, initial-state/release checks, max-travel/comm-error aborts, GRBL `[PRB:...]` parsing, and repeatability statistics.
+- Integrated into `src/main.cpp` (`/api/probe`, `/api/probe/config`, `/api/probe/run`, `/api/probe/abort`, `/api/probe/repeatability`, NVS `"probe"` + SD `/esp32-cnc/probe.json`, cooperative `processProbeEngine()`, `syncHybridProbeOutput()`, and `abortActiveProbe()` in `performJobStop()`).
+- Added `www/lib/probe-config.js`, `dev/mock-server.mjs` `/api/probe*` parity, and `#probe-settings-panel` in `www/index.html` / `www/app.js` / `www/style.css`.
+- Verification: `pio test -e native` 53/53 passed (`test_probe_engine` 5/5), `npm test` 98/98 files (1003/1003 tests) passed, `pio run -e esp32cam` SUCCESS (RAM 30.1%, Flash 84.9%).

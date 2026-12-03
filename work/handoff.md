@@ -3697,3 +3697,8 @@ No firmware upload is required.
 
 - GPIO configuration and live I/O test panel are available in Settings (`#gpio-settings-panel`) backed by `/api/gpio*` on both ESP32 firmware and `dev/mock-server.mjs`.
 - Next story: US-04 Universal Probing System (`PYR-37`) building on `GpioManager` (`ToolSetter` / `TouchPlate`) and `IControllerAdapter`.
+
+## 2026-12-03 handoff: US-04 Universal Probing System (PYR-37)
+
+- Universal Probing System (`#probe-settings-panel`, `/api/probe*`) is ready for Native, External, and Hybrid probing plus 3x repeatability testing.
+- Next story: US-05 Movable Touch Plate (`PYR-38`) unifying movable touch-plate Z-zeroing with `ProbeEngine` (Native + External + Hybrid) and safe retract.

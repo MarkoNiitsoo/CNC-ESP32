@@ -1096,3 +1096,21 @@ Toggles a configured digital or PWM output (`{ pin, active, pwmDuty? }`). In the
 ### `POST /api/gpio/safe`
 
 Immediately forces all configured outputs back to their `safeDefault` / `pwmSafeDuty` states. Also invoked automatically on boot and inside `performJobStop()`.
+
+## Universal Probing System (US-04)
+
+### `GET /api/probe`
+
+Returns current `state`, `sensorActive`, `resolvedPin`, active `config` (`mode`: `"native"` | `"external"` | `"hybrid"`, `signalSource`: `"controller_probe"` | `"touch_plate"` | `"tool_setter"` | `"custom_gpio"`, `stages`, `probeFeedMmMin`, `maxTravelMm`, `retractMm`), `lastResult`, and `repeatability` report.
+
+### `POST /api/probe/config`
+
+Validates and persists probe configuration to NVS (`probe`) and SD `/esp32-cnc/probe.json`. Rejects invalid feeds/travels, non-monotonic stage step sizes, and `hybrid` mode without `hybridOutputPin > 0`.
+
+### `POST /api/probe/run` & `POST /api/probe/abort`
+
+Starts a cooperative Z probe (or aborts an active probe). Rejects if the sensor is already triggered (`ALREADY_TRIGGERED`), if `External`/`Hybrid` has no GPIO input (`NO_GPIO_CONFIGURED`), if `Native` is unsupported (`NATIVE_UNSUPPORTED`), or if motion exceeds `maxTravelMm` (`MAX_TRAVEL_EXCEEDED`) or remains triggered after retract (`STUCK_TRIGGERED`).
+
+### `POST /api/probe/repeatability`
+
+Runs `runs` (`2..10`, default `3`) consecutive probes and computes `minMm`, `maxMm`, `meanMm`, `spreadMm`, `stdDevMm`, and `passed` against `repeatabilityToleranceMm`.

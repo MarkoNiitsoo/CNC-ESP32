@@ -2189,3 +2189,9 @@ a[data-icon],
   border-color: var(--cnc-accent, #22d3ee);
   color: var(--cnc-accent, #22d3ee);
 }
+
+.probe-result-box {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--cnc-muted, #9fb0bd);
+}
