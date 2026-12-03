@@ -92,7 +92,7 @@ describe('upload-time PNG thumbnails', () => {
   });
 
   it('builds shared file-card badges with workpiece dimensions and machining duration while filtering G54 default notice', async () => {
-    const { fileCardBadges } = await import('../../www/lib/upload-thumbnail.js');
+    const { buildFileCardHtml, fileCardBadges } = await import('../../www/lib/upload-thumbnail.js');
     expect(fileCardBadges({
       preview: {
         bounds: { cutBounds: { xMin: 10, xMax: 550.4, yMin: 5, yMax: 131.2 } },
@@ -103,6 +103,20 @@ describe('upload-time PNG thumbnails', () => {
         ],
       },
     })).toEqual(['1 need attention', '540×126 mm', '4 min']);
+    expect(fileCardBadges({
+      stock: { widthMm: 600, lengthMm: 800, thicknessMm: 20, materialKey: 'plywood' },
+      operationCount: 2,
+      preview: { estimate: { nominalSeconds: 180 } },
+    })).toEqual(['600×800×20 mm', 'Plywood', '2 ops', '3 min']);
+    const card = buildFileCardHtml({
+      title: 'Enclosure',
+      subtitle: '2026-12-02 09:20',
+      thumbSrc: '/api/download?path=%2Fjobs%2Fthumbs%2Fenc.png',
+      badges: ['600×800×20 mm', 'Plywood'],
+    });
+    expect(card).toContain('class="file-name file-main"');
+    expect(card).toContain('class="thumb-image"');
+    expect(card).toContain('600×800×20 mm');
     expect(fileCardBadges(null)).toEqual([]);
   });
 });

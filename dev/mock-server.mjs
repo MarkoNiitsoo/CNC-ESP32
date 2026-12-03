@@ -610,7 +610,7 @@ export async function createMockServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/upload') {
         const body = await readBody(req);
         const parts = parseMultipart(body, req.headers['content-type'] || '');
-        const dir = parts.find((part) => part.name === 'path')?.data.toString('utf8') || '/gcode';
+        const dir = parts.find((part) => part.name === 'path')?.data.toString('utf8') || url.searchParams.get('path') || '/gcode';
         const file = parts.find((part) => part.name === 'file' && part.filename);
         if (!file || !file.data.length) throw new Error('no file provided or empty upload');
         const target = `${dir.replace(/\/$/, '')}/${safeUploadName(file.filename)}`;

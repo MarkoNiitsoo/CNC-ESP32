@@ -28,7 +28,7 @@ export function jobPathForUpload(name = '') {
 export function mergeUploadedFileMetadata(existingJob, details = {}) {
   const now = details.updatedAt || new Date().toISOString();
   const base = existingJob && Number(existingJob.schemaVersion) === JOB_SCHEMA_VERSION ? existingJob : {};
-  return {
+  const merged = {
     ...base,
     schemaVersion: JOB_SCHEMA_VERSION,
     createdAt: base.createdAt || now,
@@ -46,6 +46,9 @@ export function mergeUploadedFileMetadata(existingJob, details = {}) {
     verificationDecision: base.verificationDecision || { type: 'pending', result: 'pending' },
     startAuthorization: base.startAuthorization || { state: 'pending' },
   };
+  if (details.stock) merged.stock = details.stock;
+  if (details.camProjectPath) merged.camProjectPath = details.camProjectPath;
+  return merged;
 }
 
 export function formatEstimateDuration(seconds) {
@@ -68,6 +71,37 @@ export function formatWorkpieceDimensions(preview = {}) {
   return `${formatAxisSpan(Math.max(0, dx))}×${formatAxisSpan(Math.max(0, dy))} mm`;
 }
 
+const MATERIAL_LABELS = {
+  plywood: 'Plywood',
+  mdf: 'MDF',
+  hardwood: 'Hardwood',
+  softwood: 'Softwood',
+  plastic: 'Plastic / Acrylic',
+  aluminum: 'Aluminum',
+};
+
+export function formatMaterialLabel(materialKey = '') {
+  const key = String(materialKey || '').trim().toLowerCase();
+  if (!key) return '';
+  return MATERIAL_LABELS[key] || `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+}
+
+export function formatStockDimensions(stock = null) {
+  if (!stock || typeof stock !== 'object') return '';
+  const w = Number(stock.widthMm);
+  const l = Number(stock.lengthMm);
+  const t = Number(stock.thicknessMm);
+  if (!Number.isFinite(w) || !Number.isFinite(l) || w <= 0 || l <= 0) return '';
+  const base = `${formatAxisSpan(w)}×${formatAxisSpan(l)}`;
+  return Number.isFinite(t) && t > 0 ? `${base}×${formatAxisSpan(t)} mm` : `${base} mm`;
+}
+
+export function thumbnailDownloadUrl(path, version = '') {
+  if (!path) return '';
+  const suffix = version ? `&v=${encodeURIComponent(String(version))}` : '';
+  return `/api/download?path=${encodeURIComponent(path)}${suffix}`;
+}
+
 export function fileCardBadges(meta = null) {
   if (!meta) return [];
   const badges = [];
@@ -75,8 +109,16 @@ export function fileCardBadges(meta = null) {
     (warning) => !/G54 default workspace|default-workspace/i.test(String(warning?.message || warning)),
   );
   if (warnings.length) badges.push(`${warnings.length} need attention`);
+  const stockDims = formatStockDimensions(meta?.stock);
+  const material = formatMaterialLabel(meta?.stock?.materialKey);
+  if (stockDims) badges.push(stockDims);
+  if (material) badges.push(material);
   const dimensions = formatWorkpieceDimensions(meta?.preview);
-  if (dimensions) badges.push(dimensions);
+  if (dimensions && !stockDims) badges.push(dimensions);
+  else if (dimensions && stockDims && dimensions !== stockDims) badges.push(`Cut ${dimensions}`);
+  if (Number.isFinite(meta?.operationCount) && meta.operationCount > 0) {
+    badges.push(`${meta.operationCount} op${meta.operationCount === 1 ? '' : 's'}`);
+  }
   const estimate = formatEstimateDuration(
     meta?.preview?.estimate?.effectiveSecondsWithOverride ||
     meta?.preview?.estimate?.nominalSeconds ||
@@ -84,6 +126,41 @@ export function fileCardBadges(meta = null) {
   );
   if (estimate) badges.push(estimate);
   return badges;
+}
+
+function escapeCardHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildFileCardHtml({
+  title = '',
+  subtitle = '',
+  thumbSrc = '',
+  placeholderText = 'No preview',
+  badges = [],
+  actionsHtml = '',
+} = {}) {
+  const thumb = thumbSrc
+    ? `<img class="thumb-image" src="${escapeCardHtml(thumbSrc)}" alt="">`
+    : `<span class="thumb-placeholder" aria-hidden="true">${escapeCardHtml(placeholderText)}</span>`;
+  const badgesHtml = (Array.isArray(badges) ? badges : [])
+    .map((badge) => `<span class="status-badge">${escapeCardHtml(badge)}</span>`)
+    .join('');
+  return `
+    <div class="file-name file-main">
+      ${thumb}
+      <span>
+        <strong>${escapeCardHtml(title)}</strong>
+        <small>${escapeCardHtml(subtitle)}</small>
+        <span class="badge-row">${badgesHtml}</span>
+      </span>
+    </div>
+    <div class="file-actions" hidden>${actionsHtml}</div>
+  `;
 }
 
 export async function regenerateFileThumbnailAndMetadata(gcodePath, options = {}) {
