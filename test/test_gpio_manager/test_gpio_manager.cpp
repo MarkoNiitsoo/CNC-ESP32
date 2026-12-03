@@ -200,6 +200,55 @@ void test_analog_ema_filtering_and_output_safe_defaults(void) {
   TEST_ASSERT_EQUAL_UINT16(0, mgr.getRuntimeState(26)->pwmDuty);
 }
 
+void test_cnc_expansion_v1_board_profile() {
+  BoardProfileId parsed = BoardProfileId::Esp32Cam;
+  TEST_ASSERT_TRUE(GpioManager::parseBoardProfile("cnc-expansion-v1", parsed));
+  TEST_ASSERT_EQUAL(static_cast<int>(BoardProfileId::CncExpansionV1), static_cast<int>(parsed));
+  TEST_ASSERT_EQUAL_STRING("cnc-expansion-v1", GpioManager::boardProfileToString(BoardProfileId::CncExpansionV1));
+
+  GpioManager mgr;
+  mgr.setBoardProfile(BoardProfileId::CncExpansionV1);
+  std::string err;
+
+  // Opto-isolated input 100 (IN1) rejects output mode
+  GpioPinConfig badOut;
+  badOut.pin = 100;
+  badOut.mode = GpioPinMode::DigitalOutput;
+  TEST_ASSERT_FALSE(mgr.validatePinConfig(badOut, err));
+
+  // Opto-isolated input 100 (IN1) accepts ToolSetter input
+  GpioPinConfig in1;
+  in1.pin = 100;
+  in1.mode = GpioPinMode::DigitalInput;
+  in1.function = GpioFunction::ToolSetter;
+  in1.activeLow = true;
+  TEST_ASSERT_TRUE(mgr.validatePinConfig(in1, err));
+
+  // Protected high-side ToolPower output 108 (OUT1) enforces safeDefault=false
+  GpioPinConfig out1;
+  out1.pin = 108;
+  out1.mode = GpioPinMode::DigitalOutput;
+  out1.function = GpioFunction::ToolPower;
+  out1.safeDefault = true;
+  TEST_ASSERT_FALSE(mgr.validatePinConfig(out1, err));
+  out1.safeDefault = false;
+  TEST_ASSERT_TRUE(mgr.validatePinConfig(out1, err));
+
+  // Buffered 5V PWM pin 18 and analog telemetry pins 4, 5, 6
+  GpioPinConfig pwmPin;
+  pwmPin.pin = 18;
+  pwmPin.mode = GpioPinMode::PwmOutput;
+  pwmPin.function = GpioFunction::PwmEnable;
+  pwmPin.safeDefault = false;
+  TEST_ASSERT_TRUE(mgr.validatePinConfig(pwmPin, err));
+
+  GpioPinConfig adcPin;
+  adcPin.pin = 4;
+  adcPin.mode = GpioPinMode::AnalogInput;
+  adcPin.function = GpioFunction::ToolId;
+  TEST_ASSERT_TRUE(mgr.validatePinConfig(adcPin, err));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_board_profiles_and_reserved_pins);
@@ -208,5 +257,6 @@ int main(int argc, char** argv) {
   RUN_TEST(test_duplicate_pin_and_function_rejected);
   RUN_TEST(test_digital_input_debounce_and_no_nc_logic);
   RUN_TEST(test_analog_ema_filtering_and_output_safe_defaults);
+  RUN_TEST(test_cnc_expansion_v1_board_profile);
   return UNITY_END();
 }

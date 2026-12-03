@@ -8,7 +8,8 @@
 enum class BoardProfileId : uint8_t {
   Esp32Cam = 0,
   Esp32DevKit = 1,
-  Esp32S3 = 2
+  Esp32S3 = 2,
+  CncExpansionV1 = 3
 };
 
 enum class GpioPinMode : uint8_t {

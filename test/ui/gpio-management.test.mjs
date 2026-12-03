@@ -10,8 +10,8 @@ import {
 } from '../../www/lib/gpio-config.js';
 
 describe('US-03 UI GPIO module and settings panel', () => {
-  it('exposes esp32cam, esp32-devkit, and esp32-s3 profiles and all 13 functions', () => {
-    expect(Object.keys(BOARD_PROFILES)).toEqual(['esp32cam', 'esp32-devkit', 'esp32-s3']);
+  it('exposes esp32cam, esp32-devkit, esp32-s3, and cnc-expansion-v1 profiles and all 13 functions', () => {
+    expect(Object.keys(BOARD_PROFILES)).toEqual(['esp32cam', 'esp32-devkit', 'esp32-s3', 'cnc-expansion-v1']);
     expect(GPIO_FUNCTIONS.filter((f) => f.id !== 'none')).toHaveLength(13);
     expect(findPinDescriptor('esp32cam', 13)?.reserved).toBe(false);
     expect(findPinDescriptor('esp32cam', 1)?.reserved).toBe(true);

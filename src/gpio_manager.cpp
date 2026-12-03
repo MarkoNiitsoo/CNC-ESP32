@@ -97,6 +97,32 @@ const GpioPinDescriptor kEsp32S3Pins[] = {
     {48, "GPIO48", false, nullptr, true, true, true, false, true, false, "Onboard RGB LED"},
 };
 
+// CNC-ESP32 Expansion Board v1 (Isolated I/O + I2C MCP23017/INA219/ADS1115 + 74AHCT125 PWM).
+const GpioPinDescriptor kCncExpansionV1Pins[] = {
+    {0, "GPIO0", true, "Boot strap button", false, false, false, false, true, false, nullptr},
+    {1, "GPIO1", true, "UART0 TX (Controller)", false, false, false, false, false, false, nullptr},
+    {3, "GPIO3", true, "UART0 RX (Controller)", false, false, false, false, false, false, nullptr},
+    {8, "GPIO8", true, "I2C SDA (MCP23017 / INA219 / ADS1115)", false, false, false, false, true, false, nullptr},
+    {9, "GPIO9", true, "I2C SCL (MCP23017 / INA219 / ADS1115)", false, false, false, false, true, false, nullptr},
+    {4, "CH4 · TOOL_ID_ADC", false, nullptr, true, false, false, true, false, false, "Tool ID Resistor ADC / 1-Wire"},
+    {5, "CH5 · VBUS_SENSE", false, nullptr, true, false, false, true, false, false, "Switched Tool Bus Voltage Sense"},
+    {6, "CH6 · IBUS_SENSE", false, nullptr, true, false, false, true, false, false, "Tool Current Shunt Sense"},
+    {18, "CH18 · PWM_OUT (5V)", false, nullptr, false, true, true, false, false, false, "Buffered 5V PWM (Hardware Safety Gated)"},
+    {100, "IN1 · Opto Tool Setter", false, nullptr, true, false, false, false, false, false, "Optically isolated 5-24V input"},
+    {101, "IN2 · Opto Touch Plate", false, nullptr, true, false, false, false, false, false, "Optically isolated 5-24V input"},
+    {102, "IN3 · Opto Enclosure", false, nullptr, true, false, false, false, false, false, "Series hardware safety interlock"},
+    {103, "IN4 · Opto Tool Lock", false, nullptr, true, false, false, false, false, false, "CNC-UTC-8 connector lock sense"},
+    {104, "IN5 · Opto Change Confirm", false, nullptr, true, false, false, false, false, false, "Optically isolated 5-24V input"},
+    {105, "IN6 · Opto Aux Input", false, nullptr, true, false, false, false, false, false, "Optically isolated 5-24V input"},
+    {108, "OUT1 · High-Side Tool Power", false, nullptr, false, true, false, false, false, false, "Soft-start + Bleeder + eFuse"},
+    {109, "OUT2 · PWM Buffer Enable", false, nullptr, false, true, false, false, false, false, "74AHCT125 /OE gate"},
+    {110, "OUT3 · Dust Relay", false, nullptr, false, true, false, false, false, false, "Contactor coil driver"},
+    {111, "OUT4 · Air Assist", false, nullptr, false, true, false, false, false, false, "Protected 24V MOSFET driver"},
+    {112, "OUT5 · Coolant", false, nullptr, false, true, false, false, false, false, "Protected 24V MOSFET driver"},
+    {113, "OUT6 · Work Light", false, nullptr, false, true, false, false, false, false, "Protected 24V MOSFET driver"},
+    {114, "OUT7 · Status Indicator", false, nullptr, false, true, false, false, false, false, "Protected tower LED driver"},
+};
+
 }  // namespace
 
 GpioManager::GpioManager() = default;
@@ -116,6 +142,9 @@ const GpioPinDescriptor* GpioManager::getBoardPins(BoardProfileId profile, size_
     case BoardProfileId::Esp32S3:
       count = sizeof(kEsp32S3Pins) / sizeof(kEsp32S3Pins[0]);
       return kEsp32S3Pins;
+    case BoardProfileId::CncExpansionV1:
+      count = sizeof(kCncExpansionV1Pins) / sizeof(kCncExpansionV1Pins[0]);
+      return kCncExpansionV1Pins;
   }
   count = 0;
   return nullptr;
@@ -398,6 +427,8 @@ const char* GpioManager::boardProfileToString(BoardProfileId id) {
       return "esp32-devkit";
     case BoardProfileId::Esp32S3:
       return "esp32-s3";
+    case BoardProfileId::CncExpansionV1:
+      return "cnc-expansion-v1";
   }
   return "esp32cam";
 }
@@ -414,6 +445,10 @@ bool GpioManager::parseBoardProfile(const char* str, BoardProfileId& out) {
   }
   if (std::strcmp(str, "esp32-s3") == 0) {
     out = BoardProfileId::Esp32S3;
+    return true;
+  }
+  if (std::strcmp(str, "cnc-expansion-v1") == 0 || std::strcmp(str, "expansion") == 0) {
+    out = BoardProfileId::CncExpansionV1;
     return true;
   }
   return false;

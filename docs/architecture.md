@@ -285,3 +285,5 @@ Physical ESP32-CAM/Marlin hardware has not been exercised for the current Phase 
 - Movable Touch Plate (`US-05`):
   - `handleTouchPlateZZero()` in `src/main.cpp` and `dev/mock-server.mjs` now support `Native`, `External` (ESP32 GPIO step-wise via `ProbeEngine`), and `Hybrid` modes, active WCS `G10 L20 P<1..6>` / `G92` thickness compensation, and safe retract to `thicknessMm + retractDistanceMm`.
   - `www/lib/touch-plate.js` and `#movable-touch-plate-panel` in `www/preview.html` / `www/preview.js` expose configurable thickness, feed, max distance, retract, mode selection, and live result display.
+- CNC-ESP32 Expansion Board (`US-14`):
+  - `docs/hardware/cnc-esp32-expansion-board.md` (isolated inputs `IN1`–`IN6`, protected outputs `OUT1`–`OUT7`, high-side soft-start/bleeder/eFuse power stage, `74AHCT125` hardware-gated 5V PWM buffer, `CNC-UTC-8` universal tool connector, and `I2C` `MCP23017`/`INA219`/`ADS1115` bus) + `cnc-expansion-v1` board profile in `src/gpio_manager.h/.cpp` and `www/lib/gpio-config.js`.
