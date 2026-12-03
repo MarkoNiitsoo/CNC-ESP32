@@ -35,8 +35,25 @@ export function generateLicenseKeypair() {
   };
 }
 
-export function signLicenseKey({ deviceId, features, exp } = {}, privateKeyPem) {
-  const id = String(deviceId || '').trim().toUpperCase();
+export function normalizeChipId(raw) {
+  return String(raw || '').replace(/[:\-\s]/g, '').trim().toUpperCase();
+}
+
+export function normalizeYmd(val) {
+  if (val === undefined || val === null || val === '') return null;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    const n = Math.floor(val);
+    return n >= 20000101 && n <= 29991231 ? n : null;
+  }
+  const s = String(val).trim();
+  const digits = s.replace(/-/g, '');
+  if (!/^\d{8}$/.test(digits)) return null;
+  const n = Number(digits);
+  return n >= 20000101 && n <= 29991231 ? n : null;
+}
+
+export function signLicenseKey({ deviceId, features, exp, upd } = {}, privateKeyPem) {
+  const id = normalizeChipId(deviceId);
   if (!id) throw new Error('deviceId is required');
   if (!privateKeyPem) throw new Error('privateKeyPem is required');
 
@@ -46,6 +63,13 @@ export function signLicenseKey({ deviceId, features, exp } = {}, privateKeyPem) 
   if (!f.length) throw new Error('At least one feature is required');
 
   const payload = { id, f };
+  if (upd !== undefined && upd !== null && upd !== '') {
+    const updNum = normalizeYmd(upd);
+    if (!updNum) {
+      throw new Error('upd must be a valid YYYYMMDD or YYYY-MM-DD date');
+    }
+    payload.upd = updNum;
+  }
   if (exp !== undefined && exp !== null && exp !== '') {
     const expNum = Number(exp);
     if (!Number.isFinite(expNum) || expNum <= 0) {
@@ -69,7 +93,7 @@ export function signLicenseKey({ deviceId, features, exp } = {}, privateKeyPem) 
 export function verifyLicenseKey(
   licenseKey,
   expectedDeviceId,
-  { publicKeyPem, nowSec = Math.floor(Date.now() / 1000) } = {},
+  { publicKeyPem, nowSec = Math.floor(Date.now() / 1000), firmwareBuildYmd = null } = {},
 ) {
   const raw = String(licenseKey || '').trim();
   if (!raw) {
@@ -126,21 +150,39 @@ export function verifyLicenseKey(
     return { valid: false, error: 'Invalid license JSON payload', tier: 'free', features: [], expiresAt: null };
   }
 
-  const keyDeviceId = String(payload?.id || '').trim().toUpperCase();
-  const expected = String(expectedDeviceId || '').trim().toUpperCase();
-  if (!keyDeviceId || !expected || keyDeviceId !== expected) {
+  const keyDeviceId = normalizeChipId(payload?.id);
+  const expectedCandidates = (Array.isArray(expectedDeviceId) ? expectedDeviceId : [expectedDeviceId])
+    .map((id) => normalizeChipId(id))
+    .filter(Boolean);
+  if (!keyDeviceId || !expectedCandidates.length || !expectedCandidates.includes(keyDeviceId)) {
     return {
       valid: false,
       error: `License is bound to another device (${keyDeviceId || 'unknown'})`,
       tier: 'free',
       features: [],
       expiresAt: null,
+      updatesUntil: null,
     };
   }
 
   const features = Array.isArray(payload?.f)
     ? payload.f.map((item) => String(item || '').trim()).filter(Boolean)
     : [];
+
+  const updatesUntil = normalizeYmd(payload?.upd);
+  const buildYmd = normalizeYmd(firmwareBuildYmd);
+  if (updatesUntil !== null && buildYmd !== null && buildYmd > updatesUntil) {
+    return {
+      valid: false,
+      updateExpired: true,
+      error: `Firmware build (${buildYmd}) is newer than license update window (${updatesUntil})`,
+      deviceId: keyDeviceId,
+      tier: 'free',
+      features: [],
+      expiresAt: null,
+      updatesUntil,
+    };
+  }
 
   const expiresAt = Number.isFinite(Number(payload?.exp)) && Number(payload.exp) > 0
     ? Number(payload.exp)
@@ -153,6 +195,7 @@ export function verifyLicenseKey(
       tier: 'free',
       features: [],
       expiresAt,
+      updatesUntil,
     };
   }
 
@@ -163,5 +206,6 @@ export function verifyLicenseKey(
     features,
     tier,
     expiresAt,
+    updatesUntil,
   };
 }

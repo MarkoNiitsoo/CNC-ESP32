@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { generateLicenseKeypair, signLicenseKey, verifyLicenseKey } from '../../dev/license-crypto.mjs';
+import {
+  generateLicenseKeypair,
+  normalizeChipId,
+  signLicenseKey,
+  verifyLicenseKey,
+} from '../../dev/license-crypto.mjs';
 import {
   PRO_ATOMIC_FEATURES,
   PRO_BUNDLES,
@@ -23,6 +28,26 @@ describe('Offline ECDSA P-256 licensing & Core registry v2', () => {
 
     const wrongDevice = verifyLicenseKey(key, 'esp32-cnc-001122334455', { publicKeyPem });
     expect(wrongDevice.valid).toBe(false);
+
+    // 48-bit chipId normalization + 1-year updates window (upd)
+    expect(normalizeChipId('48:e7:29:a1:b2:c3')).toBe('48E729A1B2C3');
+    const chipKey = signLicenseKey(
+      { deviceId: '48:e7:29:a1:b2:c3', features: ['pro'], upd: '2027-12-03' },
+      privateKeyPem,
+    );
+    const chipOk = verifyLicenseKey(chipKey, ['48E729A1B2C3', 'A1B2C3'], {
+      publicKeyPem,
+      firmwareBuildYmd: 20271203,
+    });
+    expect(chipOk.valid).toBe(true);
+    expect(chipOk.updatesUntil).toBe(20271203);
+
+    const newerBuild = verifyLicenseKey(chipKey, '48E729A1B2C3', {
+      publicKeyPem,
+      firmwareBuildYmd: 20271204,
+    });
+    expect(newerBuild.valid).toBe(false);
+    expect(newerBuild.updateExpired).toBe(true);
   });
 
   it('rejects expired license keys', () => {

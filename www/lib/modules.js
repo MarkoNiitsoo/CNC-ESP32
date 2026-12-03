@@ -219,6 +219,12 @@ export async function initModuleSystem({ fetcher = typeof fetch === 'function' ?
     const statusText = license.valid
       ? `Active (${String(license.tier || 'pro').toUpperCase()}) · ${escapeHtml((license.features || []).join(', ') || 'pro')}`
       : 'Free Edition (add-on modules locked)';
+    const hardwareId = license.chipId || license.deviceId || 'UNKNOWN';
+    const updStr = license.updatesUntil ? String(license.updatesUntil) : '';
+    const updFormatted = /^\d{8}$/.test(updStr) ? `${updStr.slice(0, 4)}-${updStr.slice(4, 6)}-${updStr.slice(6, 8)}` : updStr;
+    const updatesRowHtml = updFormatted
+      ? `<div><strong>Updates Through:</strong> <span>${escapeHtml(updFormatted)}</span></div>`
+      : '';
     const mockToggleHtml = license.mockMode
       ? `<button type="button" id="cnc-lic-mock-toggle" class="secondary-button">Dev: Switch to ${license.mockUnlockAll ? 'Free (Locked)' : 'Pro (Unlocked)'}</button>`
       : '';
@@ -231,11 +237,12 @@ export async function initModuleSystem({ fetcher = typeof fetch === 'function' ?
       ${reasonHtml}
       <div class="job-summary cnc-license-meta">
         <div><strong>Status:</strong> <span>${escapeHtml(statusText)}</span></div>
-        <div><strong>Device ID:</strong> <code id="cnc-lic-device-id">${escapeHtml(license.deviceId || 'UNKNOWN')}</code> <button type="button" id="cnc-lic-copy-id" class="secondary-button">Copy ID</button></div>
+        ${updatesRowHtml}
+        <div><strong>Chip ID:</strong> <code id="cnc-lic-device-id">${escapeHtml(hardwareId)}</code> <button type="button" id="cnc-lic-copy-id" class="secondary-button">Copy ID</button></div>
       </div>
       <label class="cnc-license-key-field">
         <span>License Key (<code>CNC1-...</code>)</span>
-        <textarea id="cnc-lic-key-input" rows="3" placeholder="Paste CNC1-... license key for Device ID ${escapeHtml(license.deviceId || '')}"></textarea>
+        <textarea id="cnc-lic-key-input" rows="3" placeholder="Paste CNC1-... license key for Chip ID ${escapeHtml(hardwareId)}"></textarea>
       </label>
       ${feedbackMsg ? `<p id="cnc-lic-feedback" class="${isError ? 'warning' : 'form-hint'}">${escapeHtml(feedbackMsg)}</p>` : '<p id="cnc-lic-feedback" class="form-hint" hidden></p>'}
       <div class="job-actions">
@@ -247,7 +254,7 @@ export async function initModuleSystem({ fetcher = typeof fetch === 'function' ?
 
     dialogEl.querySelector('#cnc-lic-close')?.addEventListener('click', () => dialogEl.close());
     dialogEl.querySelector('#cnc-lic-copy-id')?.addEventListener('click', async () => {
-      const id = license.deviceId || '';
+      const id = license.chipId || license.deviceId || '';
       try {
         await navigator.clipboard?.writeText(id);
         renderDialogContent(`Copied Device ID: ${id}`, false);

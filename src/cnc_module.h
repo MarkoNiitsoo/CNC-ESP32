@@ -25,6 +25,12 @@ bool cncFeatureBelongsToToken(const char* featureId, const char* grantedToken);
 // and returns true if `requiredFeature` is nullptr/empty (Core) or granted when `licenseValid` is true.
 bool cncLicenseFeaturesJsonGrants(const char* featuresJson, bool licenseValid, const char* requiredFeature);
 
+// Parses C `__DATE__` ("Mmm dd yyyy") into YYYYMMDD integer (returns 0 on invalid input).
+uint32_t cncParseBuildDateYmd(const char* dateStr);
+
+// Returns true when `updatesUntilYmd == 0` (unlimited), `firmwareBuildYmd == 0`, or `firmwareBuildYmd <= updatesUntilYmd`.
+bool cncLicenseUpdateWindowAllows(uint32_t updatesUntilYmd, uint32_t firmwareBuildYmd);
+
 // Pure C++11 lifecycle contract for Core/Pro extension modules.
 class ICncModule {
  public:

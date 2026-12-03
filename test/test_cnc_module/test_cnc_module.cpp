@@ -106,9 +106,19 @@ void test_module_registry_and_lifecycle_dispatch() {
   registerProModules(reg);
 }
 
+void test_build_date_and_update_window() {
+  TEST_ASSERT_EQUAL_UINT32(20261203, cncParseBuildDateYmd("Dec  3 2026"));
+  TEST_ASSERT_EQUAL_UINT32(20270115, cncParseBuildDateYmd("Jan 15 2027"));
+  TEST_ASSERT_EQUAL_UINT32(0, cncParseBuildDateYmd("bad"));
+  TEST_ASSERT_TRUE(cncLicenseUpdateWindowAllows(0, 20271231));
+  TEST_ASSERT_TRUE(cncLicenseUpdateWindowAllows(20271203, 20271203));
+  TEST_ASSERT_FALSE(cncLicenseUpdateWindowAllows(20271203, 20271204));
+}
+
 int main(int argc, char** argv) {
   UNITY_BEGIN();
   RUN_TEST(test_feature_tokens_and_bundle_expansion);
   RUN_TEST(test_module_registry_and_lifecycle_dispatch);
+  RUN_TEST(test_build_date_and_update_window);
   return UNITY_END();
 }

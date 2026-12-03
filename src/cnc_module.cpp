@@ -93,6 +93,39 @@ bool cncLicenseFeaturesJsonGrants(const char* featuresJson, bool licenseValid, c
   return false;
 }
 
+uint32_t cncParseBuildDateYmd(const char* dateStr) {
+  if (!dateStr || std::strlen(dateStr) < 11) return 0;
+  static const char* const kMonths[12] = {
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  };
+  uint32_t month = 0;
+  for (uint32_t i = 0; i < 12; ++i) {
+    if (std::strncmp(dateStr, kMonths[i], 3) == 0) {
+      month = i + 1;
+      break;
+    }
+  }
+  if (month == 0 || dateStr[3] != ' ') return 0;
+  const char d1 = dateStr[4];
+  const char d2 = dateStr[5];
+  if ((d1 != ' ' && (d1 < '0' || d1 > '9')) || d2 < '0' || d2 > '9') return 0;
+  const uint32_t day = (d1 == ' ' ? 0U : static_cast<uint32_t>(d1 - '0') * 10U) + static_cast<uint32_t>(d2 - '0');
+  if (day == 0 || day > 31 || dateStr[6] != ' ') return 0;
+  uint32_t year = 0;
+  for (size_t i = 7; i < 11; ++i) {
+    if (dateStr[i] < '0' || dateStr[i] > '9') return 0;
+    year = year * 10U + static_cast<uint32_t>(dateStr[i] - '0');
+  }
+  if (year < 2000) return 0;
+  return year * 10000U + month * 100U + day;
+}
+
+bool cncLicenseUpdateWindowAllows(uint32_t updatesUntilYmd, uint32_t firmwareBuildYmd) {
+  if (updatesUntilYmd == 0 || firmwareBuildYmd == 0) return true;
+  return firmwareBuildYmd <= updatesUntilYmd;
+}
+
 bool CncModuleRegistry::registerModule(ICncModule* mod) {
   if (!mod || !mod->id() || mod->id()[0] == '\0') return false;
   if (count_ >= kMaxModules) return false;

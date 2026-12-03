@@ -43,9 +43,10 @@ describe('PYR-5 Core mock server modules & license endpoints', () => {
     const initial = await (await fetch(`${baseUrl}/api/license`)).json();
     expect(initial.valid).toBe(false);
     expect(initial.tier).toBe('free');
+    expect(initial.chipId).toMatch(/^[0-9A-F]{12}$/);
 
     const key = signLicenseKey(
-      { deviceId: initial.deviceId, features: ['cam-suite'] },
+      { deviceId: initial.chipId, features: ['cam-suite'], upd: 20991231 },
       pair.privateKeyPem,
     );
     const postRes = await fetch(`${baseUrl}/api/license`, {
@@ -57,6 +58,7 @@ describe('PYR-5 Core mock server modules & license endpoints', () => {
     const postBody = await postRes.json();
     expect(postBody.valid).toBe(true);
     expect(postBody.features).toEqual(['cam-suite']);
+    expect(postBody.updatesUntil).toBe(20991231);
 
     const delRes = await fetch(`${baseUrl}/api/license`, { method: 'DELETE' });
     expect(delRes.status).toBe(200);

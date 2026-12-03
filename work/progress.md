@@ -1,4 +1,9 @@
 # Progress
+## 2026-12-03 - PYR-7 48-bit ESP32 Chip ID & 1-Year Update Window (`upd`)
+
+- Authored `docs/licensing.md` defining 48-bit eFuse MAC `chipId` binding, `CNC1-...` ECDSA P-256 tokens with `upd: YYYYMMDD` perpetual + 1-year firmware updates window, and the shared Cloudflare Workers + D1 + Stripe architecture on `api.pyramiiditalu.eu` (`esp32cnc_pro`, `esp32cnc_cam`, `esp32cnc_tool`, `esp32cnc_auto`, `esp32cnc_renew`).
+- Added `cncParseBuildDateYmd()` and `cncLicenseUpdateWindowAllows()` to `src/cnc_module.h/.cpp`, `chipIdFromMac()` + `normalizeHardwareId()` + `updatesUntilYmd` verification to `src/main.cpp`, `normalizeChipId()`/`normalizeYmd()`/`upd` to `dev/license-crypto.mjs`, `chipId` + `firmwareBuildYmd` to `dev/mock-server.mjs`, and `Chip ID` + `Updates Through` UI in `www/lib/modules.js` and `www/app.js`.
+
 ## 2026-12-03 - Clean Public Core Split (`US-01`–`US-05`, `US-14`, `PYR-5`)
 
 - Rebuilt `feature/phase1-websocket-transport` cleanly from public `41f5bf3` with **zero Pro commits or Pro files** in public git history (monolith safely archived in private `esp32cnc-pro` `archive/pre-split-monolith`).

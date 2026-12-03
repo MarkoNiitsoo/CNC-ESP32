@@ -371,6 +371,11 @@ function renderDeviceInfo(info) {
   updateDeviceSettingsLock();
 }
 
+function formatYmd(ymd) {
+  const s = String(ymd || '');
+  return /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s;
+}
+
 function renderModulesLicensePanel(detail = window.CncModules?.getState?.()) {
   if (!modulesLicenseSummary && !modulesListEl) return;
   const license = detail?.license || {};
@@ -379,10 +384,14 @@ function renderModulesLicensePanel(detail = window.CncModules?.getState?.()) {
     ? `${String(license.tier || 'pro').toUpperCase()} (${(license.features || []).join(', ') || 'pro'})`
     : 'Free Edition';
   if (modulesLicenseSummary) {
+    const updatesLine = license.updatesUntil
+      ? `<dt>Updates Through</dt><dd>${html(formatYmd(license.updatesUntil))}</dd>`
+      : '';
     modulesLicenseSummary.innerHTML = `
       <dl>
-        <dt>Device ID</dt><dd><code>${html(license.deviceId || '-')}</code></dd>
+        <dt>Chip ID</dt><dd><code>${html(license.chipId || license.deviceId || '-')}</code></dd>
         <dt>License Status</dt><dd>${html(tierLabel)}</dd>
+        ${updatesLine}
         <dt>Source</dt><dd>${html(license.source || 'none')}</dd>
       </dl>`;
   }

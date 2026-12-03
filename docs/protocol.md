@@ -1123,10 +1123,12 @@ Accepts optional overrides `{ thicknessMm?, probeFeedMmMin?, probeDistanceMm?, r
 - Supports **Native** (`G38.2`), **External** (cooperative ESP32 GPIO multi-stage step-wise probe via `ProbeEngine` + `TouchPlate` GPIO input), and **Hybrid** modes.
 - Applies plate thickness compensation into the active WCS (`G10 L20 P<1..6> Z<thickness>` on GRBL, `G92 Z<thickness>` on Marlin), retracts safely to `Z = thicknessMm + retractDistanceMm`, updates `machineFrame.workZeroMachineZ` and `zeroRevision`, and returns `{ ok, method, probeMode, plateThicknessMm, contactMachineZ, workZeroMachineZ, retractTargetZ, stagesCompleted, travelUsedMm, probeCommand, before, contact, after, frame }`.
 
-## Core vs Pro Feature Licensing (`PYR-5`)
+## Core vs Pro Feature Licensing (`PYR-5`, `PYR-7`)
 
 ### `GET /api/modules` & `403 LICENSE_REQUIRED`
 
 - `GET /api/modules` returns `{ ok: true, edition: "core" | "pro", licenseValid, tier, modules: [...] }` (`modules` is `[]` in pure Core and lists registered Pro modules when built with `esp32cnc-pro`).
+- `GET /api/license` returns `{ ok: true, deviceId, chipId, valid, tier, features, expiresAt, updatesUntil, firmwareBuildYmd, source, mockMode }` where `chipId` is the 48-bit eFuse MAC (`12` hex chars, e.g. `48E729A1B2C3`).
+- `CNC1-...` tokens support optional `upd: YYYYMMDD` (1-year firmware updates window checked offline against `cncParseBuildDateYmd(__DATE__)`).
 - Bundle aliases (`pro`, `cam-suite`, `tool-pro`, `automation-pro`) expand automatically in both firmware (`cncLicenseFeaturesJsonGrants`) and UI (`www/lib/modules.js`).
 - Unlicensed `POST`/`DELETE` requests to Pro firmware endpoints return HTTP `403`: `{"ok":false,"code":"LICENSE_REQUIRED","feature":"<id>","error":"Pro license required for feature: <id>"}`.

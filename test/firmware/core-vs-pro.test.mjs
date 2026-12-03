@@ -12,13 +12,16 @@ describe('PYR-5 Core extension interface & public Core boundary', () => {
     expect(cncModuleH).toContain('cncLicenseFeaturesJsonGrants');
   });
 
-  it('wires requireProFeature(), LICENSE_REQUIRED 403, /api/modules, and registerProModules() in src/main.cpp', () => {
+  it('wires requireProFeature(), LICENSE_REQUIRED 403, /api/modules, chipIdFromMac(), and update window checks in src/main.cpp', () => {
     expect(mainCpp).toContain('#include "cnc_module.h"');
     expect(mainCpp).toContain('bool requireProFeature(const char *featureId)');
     expect(mainCpp).toContain('"LICENSE_REQUIRED"');
     expect(mainCpp).toContain('"/api/modules"');
     expect(mainCpp).toContain('registerProModules(cncModuleRegistry);');
     expect(mainCpp).toContain('cncModuleRegistry.dispatchLoop(millis());');
+    expect(mainCpp).toContain('String chipIdFromMac()');
+    expect(mainCpp).toContain('cncParseBuildDateYmd(__DATE__)');
+    expect(mainCpp).toContain('cncLicenseUpdateWindowAllows(upd, buildYmd)');
   });
 
   it('keeps commercial Pro firmware & UI modules out of the public Core repository', () => {

@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - PYR-7 48-bit ESP32 Chip ID & 1-Year Update Window (`upd`)
+
+- `docs/licensing.md`, `src/cnc_module.h/.cpp`, `src/main.cpp`, `dev/license-crypto.mjs`, `dev/mock-server.mjs`, `www/lib/modules.js`, `www/app.js`: Added 48-bit `chipId` (`ESP.getEfuseMac() & 0xFFFFFFFFFFFFULL`) and offline `upd: YYYYMMDD` build-date window verification (keeping legacy 6-char `deviceId` backwards compatibility).
+- Next: Shared Cloudflare Worker (`vormik/workers/license-api`) implementation & `esp32cnc-pro` sync.
+
 ## 2026-12-03 - Clean Public Core Split (`US-01`–`US-05`, `US-14`, `PYR-5`)
 
 - Clean public Core branch contains `US-01`–`US-05`, `US-14`, and `PYR-5` (`src/cnc_module.h/.cpp`, `GET /api/modules`, `/api/license`, `www/modules/registry.json` v2 `edition: "core"`). All commercial Pro modules live exclusively in private `esp32cnc-pro`.

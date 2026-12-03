@@ -615,6 +615,7 @@ struct MachineProfile {
 
 struct DeviceIdentity {
   String deviceId;
+  String chipId;
   String hostname = kDefaultDeviceHostname;
   String friendlyName = kDefaultDeviceFriendlyName;
   String source = "defaults";
@@ -676,6 +677,7 @@ struct LicenseState {
   String tier = "free";
   String featuresJson = "[]";
   uint64_t expiresAt = 0;
+  uint32_t updatesUntilYmd = 0;
   String source = "none";
   String error;
 };
@@ -1549,6 +1551,25 @@ String deviceIdFromMac() {
   return String(suffix);
 }
 
+String chipIdFromMac() {
+  char buf[13];
+  const uint64_t mac = ESP.getEfuseMac();
+  snprintf(buf, sizeof(buf), "%012llX", mac & 0xFFFFFFFFFFFFULL);
+  return String(buf);
+}
+
+String normalizeHardwareId(const String &raw) {
+  String out;
+  out.reserve(raw.length());
+  for (size_t i = 0; i < raw.length(); ++i) {
+    char c = raw[i];
+    if (c == ':' || c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    out += c;
+  }
+  return out;
+}
+
 String safeDeviceHostnameFallback(const String &deviceId) {
   String fallback = "esp32-cnc-" + deviceId;
   fallback.toLowerCase();
@@ -1669,6 +1690,7 @@ bool writeDeviceConfigToSd(const String &hostname, const String &friendlyName, S
 void loadDeviceIdentity() {
   deviceIdentity = DeviceIdentity{};
   deviceIdentity.deviceId = deviceIdFromMac();
+  deviceIdentity.chipId = chipIdFromMac();
 
   String configPath;
   if (sdMounted && SD_MMC.exists(kPrimaryDeviceConfigPath)) {
@@ -6974,6 +6996,7 @@ void startBluetoothAdvertisement() {
 
 String deviceInfoJson() {
   String json = "{\"deviceId\":\"" + jsonEscape(deviceIdentity.deviceId);
+  json += "\",\"chipId\":\"" + jsonEscape(deviceIdentity.chipId);
   json += "\",\"hostname\":\"" + jsonEscape(deviceIdentity.hostname);
   json += "\",\"friendlyName\":\"" + jsonEscape(deviceIdentity.friendlyName);
   json += "\",\"localUrl\":\"http://" + jsonEscape(deviceIdentity.hostname) + ".local";
@@ -7015,7 +7038,7 @@ bool base64UrlDecodeToBuffer(const String &b64url, uint8_t *outBuf, size_t maxOu
              reinterpret_cast<const unsigned char *>(b64.c_str()), b64.length()) == 0;
 }
 
-bool verifyOfflineLicenseKey(const String &rawKeyIn, const String &expectedDeviceId, LicenseState &out) {
+bool verifyOfflineLicenseKey(const String &rawKeyIn, const String &expectedChipId, const String &legacyDeviceId, LicenseState &out) {
   out = LicenseState{};
   String rawKey = rawKeyIn;
   rawKey.trim();
@@ -7092,14 +7115,21 @@ bool verifyOfflineLicenseKey(const String &rawKeyIn, const String &expectedDevic
     return false;
   }
 
-  String keyDeviceId = String(doc["id"] | "");
-  keyDeviceId.trim();
-  keyDeviceId.toUpperCase();
-  String expectedUpper = expectedDeviceId;
-  expectedUpper.trim();
-  expectedUpper.toUpperCase();
-  if (keyDeviceId.length() == 0 || expectedUpper.length() == 0 || keyDeviceId != expectedUpper) {
+  String keyDeviceId = normalizeHardwareId(String(doc["id"] | ""));
+  String chipUpper = normalizeHardwareId(expectedChipId);
+  String legacyUpper = normalizeHardwareId(legacyDeviceId);
+  const bool matchesChip = chipUpper.length() > 0 && keyDeviceId == chipUpper;
+  const bool matchesLegacy = legacyUpper.length() > 0 && keyDeviceId == legacyUpper;
+  if (keyDeviceId.length() == 0 || (!matchesChip && !matchesLegacy)) {
     out.error = "License is bound to another device (" + (keyDeviceId.length() ? keyDeviceId : String("unknown")) + ")";
+    return false;
+  }
+
+  const uint32_t upd = doc["upd"] | 0UL;
+  const uint32_t buildYmd = cncParseBuildDateYmd(__DATE__);
+  if (!cncLicenseUpdateWindowAllows(upd, buildYmd)) {
+    out.updatesUntilYmd = upd;
+    out.error = "Firmware build (" + String(buildYmd) + ") is newer than license update window (" + String(upd) + ")";
     return false;
   }
 
@@ -7142,6 +7172,7 @@ bool verifyOfflineLicenseKey(const String &rawKeyIn, const String &expectedDevic
   out.featuresJson = featuresJson;
   out.tier = hasPro ? "pro" : (hasAnyFeature ? "custom" : "free");
   out.expiresAt = exp;
+  out.updatesUntilYmd = upd;
   out.error = "";
   return true;
 }
@@ -7192,7 +7223,7 @@ void loadLicenseState() {
   }
 
   LicenseState verified;
-  if (storedKey.length() > 0 && verifyOfflineLicenseKey(storedKey, deviceIdentity.deviceId, verified)) {
+  if (storedKey.length() > 0 && verifyOfflineLicenseKey(storedKey, deviceIdentity.chipId, deviceIdentity.deviceId, verified)) {
     verified.source = source;
     licenseState = verified;
     if (source == "sd") {
@@ -7208,13 +7239,18 @@ void loadLicenseState() {
 }
 
 String licenseStatusJson() {
+  const uint32_t buildYmd = cncParseBuildDateYmd(__DATE__);
   String json = "{\"ok\":true,\"deviceId\":\"" + jsonEscape(deviceIdentity.deviceId) + "\"";
+  json += ",\"chipId\":\"" + jsonEscape(deviceIdentity.chipId) + "\"";
   json += ",\"valid\":";
   json += licenseState.valid ? "true" : "false";
   json += ",\"tier\":\"" + jsonEscape(licenseState.tier) + "\"";
   json += ",\"features\":" + (licenseState.featuresJson.length() ? licenseState.featuresJson : String("[]"));
   json += ",\"expiresAt\":";
   json += licenseState.expiresAt > 0 ? String(static_cast<unsigned long>(licenseState.expiresAt)) : "null";
+  json += ",\"updatesUntil\":";
+  json += licenseState.updatesUntilYmd > 0 ? String(static_cast<unsigned long>(licenseState.updatesUntilYmd)) : "null";
+  json += ",\"firmwareBuildYmd\":" + String(static_cast<unsigned long>(buildYmd));
   json += ",\"source\":\"" + jsonEscape(licenseState.source) + "\"";
   json += ",\"mockMode\":false";
   if (licenseState.error.length() > 0) {
@@ -7238,7 +7274,7 @@ void handleLicensePost() {
   String key = String(doc["key"] | "");
   key.trim();
   LicenseState candidate;
-  if (!verifyOfflineLicenseKey(key, deviceIdentity.deviceId, candidate)) {
+  if (!verifyOfflineLicenseKey(key, deviceIdentity.chipId, deviceIdentity.deviceId, candidate)) {
     sendJsonError(400, candidate.error.length() ? candidate.error : "Invalid license key");
     return;
   }

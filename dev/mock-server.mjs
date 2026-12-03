@@ -250,8 +250,9 @@ export async function createMockEnvironment(options = {}) {
     lastUpdateAt: 0,
   };
   const marlinLog = { entries: [], nextId: 1, lastCritical: null };
+  const chipId = String(config.chipId || '48E729A1B2C3').replace(/[:\-\s]/g, '').trim().toUpperCase();
   const device = {
-    deviceId: 'DEVM01', hostname: 'cnc', friendlyName: 'ESP32 CNC Dev Mock', ip: '127.0.0.1',
+    deviceId: 'DEVM01', chipId, hostname: 'cnc', friendlyName: 'ESP32 CNC Dev Mock', ip: '127.0.0.1',
     mode: 'mock', mdnsEnabled: true,
     bluetooth: { enabled: true, advertiseName: true, started: true, name: 'CNC cnc.local' },
     configSource: 'mock',
@@ -760,17 +761,24 @@ export async function createMockServer(options = {}) {
         if (deviceIdentityLocked(env.runner.status.state)) throw new Error('Restart is allowed only when the machine is idle.');
         return json(res, 202, { ok: true, restarting: true, mockMode: true });
       }
+      const firmwareBuildYmd = Number(env.config.firmwareBuildYmd || new Date().toISOString().slice(0, 10).replace(/-/g, ''));
       const currentLicenseStatus = () => {
         if (env.license.key) {
-          const verified = verifyLicenseKey(env.license.key, env.device.deviceId, { publicKeyPem: env.license.publicKeyPem });
+          const verified = verifyLicenseKey(env.license.key, [env.device.chipId, env.device.deviceId], {
+            publicKeyPem: env.license.publicKeyPem,
+            firmwareBuildYmd,
+          });
           if (verified.valid) {
             return {
               ok: true,
               deviceId: env.device.deviceId,
+              chipId: env.device.chipId,
               valid: true,
               tier: verified.tier,
               features: verified.features,
               expiresAt: verified.expiresAt,
+              updatesUntil: verified.updatesUntil || null,
+              firmwareBuildYmd,
               source: 'key',
               mockMode: true,
               mockUnlockAll: false,
@@ -779,10 +787,13 @@ export async function createMockServer(options = {}) {
           return {
             ok: true,
             deviceId: env.device.deviceId,
+            chipId: env.device.chipId,
             valid: false,
             tier: 'free',
             features: [],
             expiresAt: verified.expiresAt || null,
+            updatesUntil: verified.updatesUntil || null,
+            firmwareBuildYmd,
             source: 'none',
             error: verified.error,
             mockMode: true,
@@ -793,10 +804,13 @@ export async function createMockServer(options = {}) {
           return {
             ok: true,
             deviceId: env.device.deviceId,
+            chipId: env.device.chipId,
             valid: true,
             tier: 'pro',
             features: ['pro'],
             expiresAt: null,
+            updatesUntil: null,
+            firmwareBuildYmd,
             source: 'mock-dev',
             mockMode: true,
             mockUnlockAll: true,
@@ -805,10 +819,13 @@ export async function createMockServer(options = {}) {
         return {
           ok: true,
           deviceId: env.device.deviceId,
+          chipId: env.device.chipId,
           valid: false,
           tier: 'free',
           features: [],
           expiresAt: null,
+          updatesUntil: null,
+          firmwareBuildYmd,
           source: 'none',
           mockMode: true,
           mockUnlockAll: false,
@@ -858,7 +875,10 @@ export async function createMockServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/license') {
         const body = await readJson(req);
         const rawKey = String(body.key || '').trim();
-        const verified = verifyLicenseKey(rawKey, env.device.deviceId, { publicKeyPem: env.license.publicKeyPem });
+        const verified = verifyLicenseKey(rawKey, [env.device.chipId, env.device.deviceId], {
+          publicKeyPem: env.license.publicKeyPem,
+          firmwareBuildYmd,
+        });
         if (!verified.valid) {
           return json(res, 400, { ok: false, error: verified.error || 'Invalid license key' });
         }
