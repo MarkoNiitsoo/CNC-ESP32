@@ -441,8 +441,9 @@
     nav.textContent = '';
     NAV_PAGES.forEach((page) => {
       const link = document.createElement('a');
-      link.href = page.href(isIndex);
-      if (isIndex && page.id !== 'workbench') {
+      const href = page.href(isIndex);
+      link.href = href;
+      if (isIndex && href.startsWith('#') && page.navTarget) {
         link.dataset.navTarget = page.navTarget;
       }
       if (page.icon) link.dataset.icon = page.icon;
