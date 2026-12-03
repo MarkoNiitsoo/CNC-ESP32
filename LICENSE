@@ -1,21 +1,33 @@
-MIT License
+CNC-ESP32 Dual License
 
-Copyright (c) 2026 Marko Niitsoo
+Copyright (c) 2026 Marko Niitsoo / Pyramiiditalu
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository (`CNC-ESP32` Core) is available under a **dual-licensing model**:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+--------------------------------------------------------------------------------
+1. Community & Open-Source License: GNU GPLv3 (GPL-3.0-or-later)
+--------------------------------------------------------------------------------
+For hobbyists, makers, educators, and open-source contributors, you may use,
+modify, and redistribute this Software under the terms of the GNU General
+Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version.
+
+Under GPLv3, any modified or redistributed derivative firmware/UI distributed to
+third parties (including bundled with CNC hardware) must also be licensed under
+GPLv3 with full corresponding source code made available.
+
+--------------------------------------------------------------------------------
+2. Commercial OEM Partner License
+--------------------------------------------------------------------------------
+CNC machine manufacturers and hardware vendors who wish to ship branded OEM
+builds (via `/esp32-cnc/brand.json` or custom OEM firmware) without GPLv3
+copyleft obligations, or participate in the CNC-ESP32 Pro revenue-share /
+bulk licensing program, may obtain a Commercial OEM Partner License from
+Pyramiiditalu.
+
+See `docs/oem-licensing.md` for OEM partnership terms, white-label branding
+(`brand.json`), and `vendor_id` revenue-share integration.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.

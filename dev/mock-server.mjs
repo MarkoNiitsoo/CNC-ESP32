@@ -37,6 +37,7 @@ import {
   PRO_BUNDLES,
   licenseGrantsFeature,
 } from '../www/lib/modules.js';
+import { normalizeBrandConfig } from '../www/lib/brand.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -542,7 +543,7 @@ export async function createMockServer(options = {}) {
       const pathname = url.pathname;
 
       if (env.runner.controllerState === 'unresponsive' || env.runner.controllerState === 'recovering') {
-        const exempt = ['/api/job/stop', '/api/jog/stop', '/api/stop', '/api/controller/recover', '/api/operator/status', '/api/health', '/api/device', '/api/license', '/api/job/status', '/api/ui/status', '/api/sd/status', '/api/marlin/log'];
+        const exempt = ['/api/job/stop', '/api/jog/stop', '/api/stop', '/api/controller/recover', '/api/operator/status', '/api/health', '/api/device', '/api/brand', '/api/license', '/api/modules', '/api/job/status', '/api/ui/status', '/api/sd/status', '/api/marlin/log'];
         if (!exempt.includes(pathname) && !pathname.startsWith('/api/operator/') && !pathname.startsWith('/api/license')) {
           return json(res, 503, {
             ok: false,
@@ -844,6 +845,20 @@ export async function createMockServer(options = {}) {
         });
         return false;
       };
+      if (req.method === 'GET' && pathname === '/api/brand') {
+        let brandRaw = env.config.brand || {};
+        let source = env.config.brand ? 'config' : 'defaults';
+        try {
+          const sdText = await env.sd.readText('/esp32-cnc/brand.json');
+          if (sdText) {
+            brandRaw = JSON.parse(sdText);
+            source = 'sd';
+          }
+        } catch {
+          // Use defaults when /esp32-cnc/brand.json is absent
+        }
+        return json(res, 200, { ok: true, ...normalizeBrandConfig({ ...brandRaw, source }) });
+      }
       if (req.method === 'GET' && pathname === '/api/modules') {
         const lic = currentLicenseStatus();
         let registryModules = [];

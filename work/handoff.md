@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - PYR-48 OEM White-Label Branding (`brand.json`) & Dual License
+
+- `LICENSE`, `docs/oem-licensing.md`, `src/main.cpp`, `dev/mock-server.mjs`, `www/lib/brand.js`, `www/skin-init.js`, `www/lib/modules.js`: Added `/esp32-cnc/brand.json` OEM white-label config, `GET /api/brand`, custom AP SSID, `?chip=...&vendor=...` Pro upgrade link, and GPLv3 + Commercial OEM Partner dual-license.
+- Next: `vendor_id` tracking in `vormik/workers/license-api`, `--brand` flag in `esp32cnc-pro`, then `PYR-50` / `PYR-49`.
+
 ## 2026-12-03 - PYR-8 Pro Firmware Build, ESP Web Tools Flasher & R2 OTA Pipeline
 
 - `esp32cnc-pro`: Implemented `scripts/build-pro.mjs` (merged factory `.bin`, OTA `.bin`, `sd-release/`, `ota-manifest.json`), `web-flasher/` (ESP Web Tools 1-click USB installer + `npm run flasher:dev`), `scripts/publish-release.mjs` (Cloudflare R2 publisher), and `test/build-pipeline.test.mjs`. Real `esp32cam-pro` build **SUCCESS** (RAM 30.2%, Flash 85.5%).

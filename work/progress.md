@@ -1,4 +1,10 @@
 # Progress
+## 2026-12-03 - PYR-48 OEM White-Label Branding (`brand.json`) & Dual License
+
+- Updated `LICENSE` to dual-license (`GPL-3.0-or-later` for community + Commercial OEM Partner License) and authored `docs/oem-licensing.md`.
+- Implemented `/esp32-cnc/brand.json` loading (`loadBrandConfig()`), `GET /api/brand`, and custom `defaultApSsid` in `src/main.cpp` and `dev/mock-server.mjs`.
+- Added `www/lib/brand.js` (`initBrandSystem`, `buildUpgradeUrl` with `?chip=...&vendor=...`), wired into `www/skin-init.js` and `www/lib/modules.js` (`#cnc-lic-upgrade-link`), and added `test/ui/oem-brand.test.mjs`, `test/mock/oem-brand.test.mjs`, and `test/firmware/oem-brand.test.mjs`.
+
 ## 2026-12-03 - PYR-8 Pro Firmware Build, ESP Web Tools Flasher & R2 OTA Pipeline
 
 - Implemented the end-to-end release pipeline in private `esp32cnc-pro`:

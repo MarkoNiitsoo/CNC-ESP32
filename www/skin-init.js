@@ -42,6 +42,10 @@ import('./lib/modules.js')
   .then(({ initModuleSystem }) => initModuleSystem())
   .catch(() => {});
 
+import('./lib/brand.js')
+  .then(({ initBrandSystem }) => initBrandSystem())
+  .catch(() => {});
+
 initializeSkinSystem({ root: document, onWarning: showWarning })
   .then((manager) => {
     window.CncSkin = manager;

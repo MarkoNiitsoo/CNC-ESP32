@@ -1,3 +1,5 @@
+import { buildUpgradeUrl } from './brand.js';
+
 export const DEFAULT_CORE_NAV = Object.freeze([
   { id: 'files', label: 'Files', href: (isIndex) => (isIndex ? '#files' : '/#files'), navTarget: 'files', icon: 'files', order: 10 },
   { id: 'workbench', label: 'Workbench', href: () => '/#job', navTarget: 'job', icon: 'placement', order: 20 },
@@ -228,6 +230,12 @@ export async function initModuleSystem({ fetcher = typeof fetch === 'function' ?
     const mockToggleHtml = license.mockMode
       ? `<button type="button" id="cnc-lic-mock-toggle" class="secondary-button">Dev: Switch to ${license.mockUnlockAll ? 'Free (Locked)' : 'Pro (Unlocked)'}</button>`
       : '';
+    const upgradeUrl = (!license.valid && typeof window !== 'undefined' && window.CncBrand)
+      ? buildUpgradeUrl(window.CncBrand, hardwareId, dialogFocusModuleId)
+      : (!license.valid ? buildUpgradeUrl(undefined, hardwareId, dialogFocusModuleId) : '');
+    const upgradeLinkHtml = upgradeUrl
+      ? `<a id="cnc-lic-upgrade-link" class="secondary-button" href="${escapeHtml(upgradeUrl)}" target="_blank" rel="noopener noreferrer">Get Pro License</a>`
+      : '';
 
     dialogEl.innerHTML = `
       <div class="history-dialog-head">
@@ -247,6 +255,7 @@ export async function initModuleSystem({ fetcher = typeof fetch === 'function' ?
       ${feedbackMsg ? `<p id="cnc-lic-feedback" class="${isError ? 'warning' : 'form-hint'}">${escapeHtml(feedbackMsg)}</p>` : '<p id="cnc-lic-feedback" class="form-hint" hidden></p>'}
       <div class="job-actions">
         <button type="button" id="cnc-lic-activate" class="primary-action">Activate Key</button>
+        ${upgradeLinkHtml}
         <button type="button" id="cnc-lic-remove" class="secondary-button"${license.source === 'key' || license.source === 'sd' || license.source === 'nvs' || license.source === 'sd+nvs' ? '' : ' hidden'}>Remove License</button>
         ${mockToggleHtml}
       </div>

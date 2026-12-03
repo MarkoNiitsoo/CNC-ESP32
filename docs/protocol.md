@@ -1132,3 +1132,7 @@ Accepts optional overrides `{ thicknessMm?, probeFeedMmMin?, probeDistanceMm?, r
 - `CNC1-...` tokens support optional `upd: YYYYMMDD` (1-year firmware updates window checked offline against `cncParseBuildDateYmd(__DATE__)`).
 - Bundle aliases (`pro`, `cam-suite`, `tool-pro`, `automation-pro`) expand automatically in both firmware (`cncLicenseFeaturesJsonGrants`) and UI (`www/lib/modules.js`).
 - Unlicensed `POST`/`DELETE` requests to Pro firmware endpoints return HTTP `403`: `{"ok":false,"code":"LICENSE_REQUIRED","feature":"<id>","error":"Pro license required for feature: <id>"}`.
+
+### `GET /api/brand` (`PYR-48`)
+
+- Returns `{ ok: true, vendorId, brandName, tagline, accentColor, defaultSkin, defaultApSsid, supportUrl, upgradeUrl, source }` loaded from `/esp32-cnc/brand.json` (or `defaults`).

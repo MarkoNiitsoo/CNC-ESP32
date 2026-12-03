@@ -686,6 +686,21 @@ constexpr const char *kLicensePrefsNamespace = "license";
 constexpr const char *kLicensePrefsKey = "key";
 constexpr const char *kLicenseSdPath = "/esp32-cnc/license.key";
 
+struct BrandConfig {
+  String vendorId;
+  String brandName = "CNC-ESP32";
+  String tagline;
+  String accentColor;
+  String defaultSkin;
+  String defaultApSsid = kSetupApSsid;
+  String supportUrl;
+  String upgradeUrl = "https://cnc.pyramiiditalu.eu/upgrade";
+  String source = "defaults";
+};
+
+BrandConfig brandConfig;
+constexpr const char *kBrandConfigPath = "/esp32-cnc/brand.json";
+
 LicenseState licenseState;
 DeviceIdentity deviceIdentity;
 ToolChangeSettings toolChangeSettings;
@@ -7329,6 +7344,100 @@ void handleModulesGet() {
   String out;
   serializeJson(doc, out);
   server.send(200, "application/json", out);
+}
+
+String sanitizeVendorId(const String &raw) {
+  String out;
+  for (size_t i = 0; i < raw.length() && out.length() < 32; ++i) {
+    char c = raw[i];
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+      out += c;
+    }
+  }
+  return out;
+}
+
+String sanitizeApSsid(const String &raw) {
+  String s = raw;
+  s.trim();
+  String out;
+  for (size_t i = 0; i < s.length() && out.length() < 31; ++i) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c >= 0x20 && c <= 0x7E) out += static_cast<char>(c);
+  }
+  return out.length() > 0 ? out : String(kSetupApSsid);
+}
+
+String sanitizeHexColor(const String &raw) {
+  String s = raw;
+  s.trim();
+  if (s.length() != 4 && s.length() != 7) return "";
+  if (s[0] != '#') return "";
+  for (size_t i = 1; i < s.length(); ++i) {
+    const char c = s[i];
+    const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!ok) return "";
+  }
+  return s;
+}
+
+void loadBrandConfig() {
+  brandConfig = BrandConfig{};
+  if (!sdMounted || !SD_MMC.exists(kBrandConfigPath)) {
+    return;
+  }
+  File f = SD_MMC.open(kBrandConfigPath, FILE_READ);
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    return;
+  }
+  JsonDocument doc;
+  const DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err != DeserializationError::Ok) {
+    return;
+  }
+  brandConfig.vendorId = sanitizeVendorId(String(doc["vendorId"] | ""));
+  String name = String(doc["brandName"] | "");
+  name.trim();
+  if (name.length() > 0) brandConfig.brandName = name.substring(0, 64);
+  String tag = String(doc["tagline"] | "");
+  tag.trim();
+  brandConfig.tagline = tag.substring(0, 96);
+  brandConfig.accentColor = sanitizeHexColor(String(doc["accentColor"] | ""));
+  String skin = String(doc["defaultSkin"] | "");
+  skin.trim();
+  brandConfig.defaultSkin = skin.substring(0, 32);
+  brandConfig.defaultApSsid = sanitizeApSsid(String(doc["defaultApSsid"] | kSetupApSsid));
+  String sup = String(doc["supportUrl"] | "");
+  sup.trim();
+  brandConfig.supportUrl = sup.substring(0, 200);
+  String upg = String(doc["upgradeUrl"] | "");
+  upg.trim();
+  if (upg.length() > 0) brandConfig.upgradeUrl = upg.substring(0, 200);
+  brandConfig.source = "sd";
+}
+
+String brandConfigJson() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["vendorId"] = brandConfig.vendorId;
+  doc["brandName"] = brandConfig.brandName;
+  doc["tagline"] = brandConfig.tagline;
+  doc["accentColor"] = brandConfig.accentColor;
+  doc["defaultSkin"] = brandConfig.defaultSkin;
+  doc["defaultApSsid"] = brandConfig.defaultApSsid;
+  doc["supportUrl"] = brandConfig.supportUrl;
+  doc["upgradeUrl"] = brandConfig.upgradeUrl;
+  doc["source"] = brandConfig.source;
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+void handleBrandGet() {
+  server.send(200, "application/json", brandConfigJson());
 }
 
 void handleDeviceUpdate() {
@@ -13976,9 +14085,9 @@ void startWifiAp(wifi_mode_t mode = WIFI_AP) {
   WiFi.softAPsetHostname(deviceIdentity.hostname.c_str());
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
                     IPAddress(255, 255, 255, 0));
-  const bool started = WiFi.softAP(kSetupApSsid, kSetupApPassword);
+  const bool started = WiFi.softAP(brandConfig.defaultApSsid.c_str(), kSetupApPassword);
   activeWifiMode = mode == WIFI_AP_STA ? "ap+sta" : "ap";
-  activeWifiSsid = kSetupApSsid;
+  activeWifiSsid = brandConfig.defaultApSsid;
   logSystemEvent("WiFi AP started=" + String(started ? "true" : "false") + " mode=" + activeWifiMode +
                  " ssid=" + activeWifiSsid + " ip=" + WiFi.softAPIP().toString() +
                  " stations=" + String(WiFi.softAPgetStationNum()));
@@ -14174,6 +14283,7 @@ void startHttpServer() {
   operatorRoute("/api/tool-change/settings", HTTP_PUT, handleToolChangeSettingsPut);
   httpRoute("/api/device", HTTP_GET, handleDeviceInfo);
   operatorRoute("/api/device", HTTP_PATCH, handleDeviceUpdate);
+  httpRoute("/api/brand", HTTP_GET, handleBrandGet);
   httpRoute("/api/modules", HTTP_GET, handleModulesGet);
   httpRoute("/api/license", HTTP_GET, handleLicenseGet);
   operatorRoute("/api/license", HTTP_POST, handleLicensePost);
@@ -14352,6 +14462,7 @@ void setup() {
   logSystemEvent("SPIFFS mount complete mounted=" + String(spiffsMounted ? "true" : "false"));
   logSystemEvent("Device identity load starting");
   loadDeviceIdentity();
+  loadBrandConfig();
   logSystemEvent("Device identity load complete hostname=" + deviceIdentity.hostname +
                  " source=" + deviceIdentity.source);
   loadLicenseState();
