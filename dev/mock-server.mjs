@@ -2327,7 +2327,11 @@ export async function createMockServer(options = {}) {
             }
             env.jog.lastCommand = command;
           }
-          env.jog.commandedWorkX = env.marlin.position.x;
+          env.jog.xyFeedMax = xyFeedMax;
+          env.jog.zFeedMax = zFeedMax;
+          env.jog.xyFeedMax = xyFeedMax;
+        env.jog.zFeedMax = zFeedMax;
+        env.jog.commandedWorkX = env.marlin.position.x;
           env.jog.commandedWorkY = env.marlin.position.y;
           env.jog.commandedWorkZ = env.marlin.position.z;
           env.jog.commandedPositionCaptured = true;
@@ -2387,6 +2391,8 @@ export async function createMockServer(options = {}) {
           }
           env.jog.lastCommand = command;
         }
+        env.jog.xyFeedMax = xyFeedMax;
+        env.jog.zFeedMax = zFeedMax;
         env.jog.commandedWorkX = env.marlin.position.x;
         env.jog.commandedWorkY = env.marlin.position.y;
         env.jog.commandedWorkZ = env.marlin.position.z;

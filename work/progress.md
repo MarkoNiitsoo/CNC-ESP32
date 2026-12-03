@@ -1,4 +1,14 @@
 # Progress
+## 2026-12-03 - Synchronize Jog/Goto Toolpath Animation Across All Connected Clients
+
+- `www/preview.js`:
+  - Extracted `animateJogMoveSequence(from, to, xyFeedMax, zFeedMax)` and tracked `lastCanvasMachinePosition`.
+  - Updated `cnc-position-update` so remote physical moves (`prevWork -> nextWork` when `!originShiftOnly`, `!jobActive`, `!jogGotoAnimationFrame`) run `animateJogMoveSequence(...)` on every connected browser (while origin-only shifts like `Set Work Zero` / WCS switches and active cuts snap cleanly without false motion animation, and `cnc-machine-frame` keeps `lastCanvasMachinePosition` in sync).
+- `dev/mock-server.mjs`:
+  - Stored `xyFeedMax` and `zFeedMax` on `env.jog` in `/api/jog/step` and `/api/jog/goto` before broadcasting `jog` telemetry.
+- `test/ui/machine-controls.test.mjs`: Added regression test verifying remote `cnc-position-update` animation with `originShiftOnly` and `!jobActive` guards.
+- Verified: `npm test` **103/103 files (988/988 tests) PASSED**, and live 2-client test (Client A `POST /api/jog/goto`, passive browser Client B) confirmed Client B smoothly animates mid-flight and displays the translucent `#mb-stop` overlay until idle (`0` console errors).
+
 ## 2026-12-03 - Show Translucent `Stop` Overlay During `Go to XYZ` and `Step Jog` Motion
 
 - `www/preview.js`, `www/machine-bar.js`:

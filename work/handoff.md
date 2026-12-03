@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - Synchronize Jog/Goto Toolpath Animation Across All Connected Clients
+
+- `www/preview.js`, `dev/mock-server.mjs`, `test/ui/machine-controls.test.mjs`: Remote `cnc-position-update` physical moves now trigger `animateJogMoveSequence(...)` (with `originShiftOnly` and `!jobActive` guards) so all connected browsers (PC + phone) animate jog/goto/step moves and show `#mb-stop` together.
+- Verified: `npm test` **103/103 files (988/988 tests) PASSED**; live 2-client browser check **PASSED**.
+
 ## 2026-12-03 - Show Translucent `Stop` Overlay During `Go to XYZ` and `Step Jog` Motion
 
 - `www/preview.js`, `www/machine-bar.js`: `#mb-stop` now becomes visible and active during `Go to XYZ` (`jogGotoPending` + `cnc-jog-motion-animation`), `Step Jog` (`jogStepPending`), and `Smooth Jog` (`jogStartPending` / `JOGGING`), and hides again once idle.
