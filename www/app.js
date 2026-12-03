@@ -535,6 +535,8 @@ function showView(name) {
     refreshLogs().catch((err) => applyLogs({ marlinLog: [], lastError: err.message }));
   }
   if (scrollToLogs) {
+    const logsGroup = document.querySelector('#logs-panel')?.closest('details.settings-group');
+    if (logsGroup) logsGroup.open = true;
     requestAnimationFrame(() => {
       document.querySelector('#logs-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -1921,6 +1923,24 @@ gpioConfiguredList?.addEventListener('click', async (event) => {
   }
 });
 
+function setFieldHidden(el, hidden) {
+  const row = el?.closest('label');
+  if (row) row.hidden = hidden;
+}
+
+function syncProbeModeFields() {
+  const mode = probeModeSelect?.value || 'native';
+  const source = probeSourceSelect?.value || 'controller_probe';
+  const isNative = mode === 'native';
+  const isHybrid = mode === 'hybrid';
+  setFieldHidden(probeSourceSelect, isNative);
+  setFieldHidden(probeCustomPinInput, isNative || source !== 'custom_gpio');
+  setFieldHidden(probeHybridPinInput, !isHybrid);
+  setFieldHidden(probeStage1Input, isNative);
+  setFieldHidden(probeStage2Input, isNative);
+  setFieldHidden(probeStage3Input, isNative);
+}
+
 function renderProbeSettings(data) {
   if (!probeConfigModule || !data) return;
   probeState = data;
@@ -1940,6 +1960,7 @@ function renderProbeSettings(data) {
   if (probeStage1Input && stages[0] && document.activeElement !== probeStage1Input) probeStage1Input.value = String(stages[0].stepMm);
   if (probeStage2Input && stages[1] && document.activeElement !== probeStage2Input) probeStage2Input.value = String(stages[1].stepMm);
   if (probeStage3Input && stages[2] && document.activeElement !== probeStage3Input) probeStage3Input.value = String(stages[2].stepMm);
+  syncProbeModeFields();
 
   if (probeSettingsStatus) {
     probeSettingsStatus.textContent = `State: ${data.state || 'idle'} · Mode: ${cfg.mode} · Resolved GPIO: ${data.resolvedPin >= 0 ? `GPIO${data.resolvedPin}` : 'none'}`;
@@ -2069,7 +2090,11 @@ probeRepeatabilityBtn?.addEventListener('click', async () => {
   }
 });
 
+probeModeSelect?.addEventListener('change', syncProbeModeFields);
+probeSourceSelect?.addEventListener('change', syncProbeModeFields);
+
 async function init() {
+  syncProbeModeFields();
   bootingInitialRoute = true;
   controllerAdapterModule = await controllerAdapterPromise.catch(() => null);
   gpioConfigModule = await gpioConfigPromise.catch(() => null);

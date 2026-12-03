@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startMockServer } from '../../dev/mock-server.mjs';
 
 const servers = [];
+const tempDirs = [];
 
 afterEach(async () => {
   while (servers.length) {
@@ -10,11 +14,17 @@ afterEach(async () => {
       await new Promise((resolve) => srv.server.close(resolve));
     }
   }
+  while (tempDirs.length) {
+    const dir = tempDirs.pop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 describe('PYR-48 mock server /api/brand endpoint', () => {
   it('returns default brand when /esp32-cnc/brand.json is absent and loads SD brand.json when present', async () => {
-    const srv = await startMockServer({ port: 0 });
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cnc-esp32-brand-'));
+    tempDirs.push(tempRoot);
+    const srv = await startMockServer({ port: 0, mockRoot: tempRoot });
     servers.push(srv);
     const baseUrl = `http://${srv.host}:${srv.port}`;
 

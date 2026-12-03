@@ -82,11 +82,13 @@ export function installWorkbench(options = {}) {
   appendExisting(byId('tools-drawer-content'), [
     '.preview-stats',
     '.placement-panel',
+    '.project-safe-z-panel',
     '#preview-warnings-panel',
   ]);
   appendExisting(byId('readiness-drawer-content'), [
     '.readiness-panel',
     '.zero-origin-panel',
+    '#work-coordinates-panel',
     '.dry-run-panel',
     '.preflight-panel',
     '.recovery-panel',

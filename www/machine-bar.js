@@ -2472,7 +2472,13 @@
       mockBadgeEl.title = STATE.health?.modeLabel || 'DEV MOCK - NO REAL MACHINE';
     }
     if (progressEl) progressEl.textContent = ACTIVE_STATES.has(state) ? `${progress.toFixed(1)}%` : '';
-    if (xyzEl) xyzEl.textContent = xyzText;
+    if (xyzEl) {
+      if (machine) {
+        xyzEl.innerHTML = `<span class="mb-xyz-line">M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)}</span><span class="mb-xyz-sep"> | </span><span class="mb-xyz-line">W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}</span>`;
+      } else {
+        xyzEl.innerHTML = `<span class="mb-xyz-line">W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}</span>`;
+      }
+    }
     if (drawerXyzEl) drawerXyzEl.textContent = xyzText;
     if (feedEl) {
       feedEl.textContent = `${feed}%`;
@@ -2644,12 +2650,6 @@
           <span class="machine-jog-handle-label" aria-hidden="true">Jog</span>
         </button>
         <div class="machine-jog-dock-panel" hidden>
-          <button id="mb-jog-settings-toggle" class="machine-jog-settings-toggle" type="button" aria-label="Joystick settings" aria-controls="mb-jog-settings" aria-expanded="false" title="Joystick settings" data-requires-live-control>
-            <svg class="cnc-icon machine-jog-settings-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" />
-              <path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.6A8 8 0 0 0 7 6.6l-2.4-1-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.4-1a8 8 0 0 0 2.6 1.5l.4 2.6h4l.4-2.6a8 8 0 0 0 2.6-1.5l2.4 1 2-3.4z" />
-            </svg>
-          </button>
           <div id="mb-jog-settings" class="machine-jog-settings machine-jog-dock-settings" hidden>
             <p class="warning">Software controls are not a physical emergency stop.</p>
             <div class="machine-jog-setting-toggles">
@@ -2660,13 +2660,21 @@
             <label class="machine-jog-setting-field"><span>XY max <output id="mb-jog-xy-output">50 mm/s</output></span><input id="mb-jog-xy-speed" type="range" min="10" max="100" value="50" data-requires-live-control></label>
             <label class="machine-jog-setting-field"><span>Z max <output id="mb-jog-z-output">5 mm/s</output></span><input id="mb-jog-z-speed" type="range" min="1" max="10" value="5" data-requires-live-control></label>
           </div>
-          <div class="machine-jog-mode-bar" role="group" aria-label="Jog mode and step size">
-            <button id="mb-jog-mode-smooth" class="machine-jog-mode-btn is-active" type="button" data-mb-jog-mode="smooth" aria-pressed="true" data-requires-live-control>Smooth</button>
-            <button type="button" class="machine-jog-step-btn" data-mb-jog-step="0.01" aria-pressed="false" data-requires-live-control>0.01</button>
-            <button type="button" class="machine-jog-step-btn" data-mb-jog-step="0.1" aria-pressed="false" data-requires-live-control>0.1</button>
-            <button type="button" class="machine-jog-step-btn" data-mb-jog-step="1" aria-pressed="false" data-requires-live-control>1</button>
-            <button type="button" class="machine-jog-step-btn" data-mb-jog-step="10" aria-pressed="false" data-requires-live-control>10</button>
-            <span class="machine-jog-step-unit">mm</span>
+          <div class="machine-jog-top-row">
+            <div class="machine-jog-mode-bar" role="group" aria-label="Jog mode and step size">
+              <button id="mb-jog-mode-smooth" class="machine-jog-mode-btn is-active" type="button" data-mb-jog-mode="smooth" aria-pressed="true" data-requires-live-control>Smooth</button>
+              <button type="button" class="machine-jog-step-btn" data-mb-jog-step="0.01" aria-pressed="false" data-requires-live-control>0.01</button>
+              <button type="button" class="machine-jog-step-btn" data-mb-jog-step="0.1" aria-pressed="false" data-requires-live-control>0.1</button>
+              <button type="button" class="machine-jog-step-btn" data-mb-jog-step="1" aria-pressed="false" data-requires-live-control>1</button>
+              <button type="button" class="machine-jog-step-btn" data-mb-jog-step="10" aria-pressed="false" data-requires-live-control>10</button>
+              <span class="machine-jog-step-unit">mm</span>
+            </div>
+            <button id="mb-jog-settings-toggle" class="machine-jog-settings-toggle" type="button" aria-label="Joystick settings" aria-controls="mb-jog-settings" aria-expanded="false" title="Joystick settings" data-requires-live-control>
+              <svg class="cnc-icon machine-jog-settings-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" />
+                <path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.5 1a8 8 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.6A8 8 0 0 0 7 6.6l-2.4-1-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.4-1a8 8 0 0 0 2.6 1.5l.4 2.6h4l.4-2.6a8 8 0 0 0 2.6-1.5l2.4 1 2-3.4z" />
+              </svg>
+            </button>
           </div>
           <div class="machine-jog-dock-core">
             <button id="mb-jog-z-slider" class="machine-jog-z-slider" type="button" aria-label="Variable Z jog slider" data-requires-live-control>

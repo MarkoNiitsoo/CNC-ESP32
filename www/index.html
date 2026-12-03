@@ -24,7 +24,7 @@
         <section class="panel">
           <h2>Files / Job Launcher</h2>
           <p id="sd-status">Checking SD card...</p>
-          <p class="form-hint">Tap a file to expand actions. Open Job makes it the current job; cutting never starts from the file row.</p>
+          <p class="form-hint">Tap a file to open the job preview. Hold or right-click a card for actions; cutting never starts from the file row.</p>
           <div class="file-toolbar">
             <button id="refresh-files" type="button">Refresh</button>
             <a class="maintenance-link" href="/files">Full File Manager</a>
@@ -53,6 +53,9 @@
       </section>
 
       <section id="settings-view" class="view-section" data-view="settings">
+        <details class="settings-group" data-settings-group="machine" open>
+          <summary>Machine &amp; Connection</summary>
+          <div class="settings-group-body">
         <section class="panel device-settings-panel">
           <div class="panel-title-row">
             <div><h2>Machine Identity</h2><p class="form-hint">Name this pendant and choose its address on the local network.</p></div>
@@ -118,6 +121,11 @@
           <p id="controller-settings-status" class="form-hint">Loading controller configuration...</p>
           <div id="controller-capabilities-list" class="controller-capabilities-list"></div>
         </section>
+          </div>
+        </details>
+        <details class="settings-group" data-settings-group="hardware">
+          <summary>Hardware, Probing &amp; I/O</summary>
+          <div class="settings-group-body">
         <section id="gpio-settings-panel" class="panel gpio-settings-panel">
           <div class="panel-title-row">
             <div><h2>GPIO Expansion &amp; I/O</h2><p class="form-hint">Map free ESP32 pins to probes, tool power, and accessories with safe startup defaults.</p></div>
@@ -231,6 +239,11 @@
           </div>
           <div id="machine-info-summary" class="job-summary">Waiting for machine discovery...</div>
         </section>
+          </div>
+        </details>
+        <details class="settings-group" data-settings-group="motion">
+          <summary>Motion &amp; Tool Change</summary>
+          <div class="settings-group-body">
         <section class="panel motion-settings-panel">
           <h2>Machine Motion</h2>
           <label for="travel-speed">Automatic XY travel speed</label>
@@ -313,6 +326,11 @@
           <button id="save-marlin-eeprom" class="warning-button" type="button" data-requires-live-control>Save applied changes to Marlin EEPROM (M500)</button>
           <p id="machine-config-result" class="form-hint">Applied values are temporary until M500 succeeds.</p>
         </section>
+          </div>
+        </details>
+        <details class="settings-group" data-settings-group="system">
+          <summary>Appearance, License &amp; Logs</summary>
+          <div class="settings-group-body">
         <section class="panel appearance-panel">
           <h2>Appearance</h2>
           <label for="skin-selector">UI skin</label>
@@ -329,7 +347,7 @@
           <p id="thumbnail-view-status" class="form-hint">Used when new thumbnail PNGs are generated. Existing stored thumbnails are unchanged.</p>
         </section>
         <section class="panel">
-          <h2>Settings</h2>
+          <h2>Device &amp; Network</h2>
           <div id="system-summary" class="job-summary"></div>
           <div class="module-grid">
             <a class="module-card" href="/wifi" data-icon="settings">
@@ -371,6 +389,8 @@
             <pre id="diagnostic-marlin-log" class="log">No diagnostic request made.</pre>
           </details>
         </section>
+          </div>
+        </details>
       </section>
     </main>
 

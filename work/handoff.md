@@ -1,4 +1,10 @@
 # Handoff
+## 2026-12-03 - Mobile HUD Polish & `oem-brand` Test Isolation
+
+- `www/index.html`, `www/app.js`, `www/machine-bar.js`, `www/preview.js`, `www/lib/workbench-controller.js`, `www/style.css`, `www/preview.css`, `test/firmware/operator-lock.test.mjs`, `test/mock/oem-brand.test.mjs`:
+  - Kept translucent mobile HUD overlays (no blur, no opaque drawers over canvas) while fixing occluded `#work-coordinates-panel`, `#mb-operator-toggle` / `#mb-jog-settings-toggle` / canvas badge collisions, 2-line `#mb-xyz` coordinates, `44px`/`48px` touch targets, `View` & `5. Cut` horizontal overflows, `#cnc-lic-upgrade-link` spacing, 4 collapsible `#settings-view` groups (`8685px -> 2415px`), `Universal Probing System` progressive disclosure, and isolated `oem-brand.test.mjs` temp `mockRoot`.
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**; `390×844` mobile browser audit **PASSED** (`0` console/network errors, `0px` horizontal overflow).
+
 ## 2026-12-03 - PYR-48 OEM White-Label Branding (`brand.json`) & Dual License
 
 - `LICENSE`, `docs/oem-licensing.md`, `src/main.cpp`, `dev/mock-server.mjs`, `www/lib/brand.js`, `www/skin-init.js`, `www/lib/modules.js`: Added `/esp32-cnc/brand.json` OEM white-label config, `GET /api/brand`, custom AP SSID, `?chip=...&vendor=...` Pro upgrade link, and GPLv3 + Commercial OEM Partner dual-license.

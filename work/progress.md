@@ -1,4 +1,13 @@
 # Progress
+## 2026-12-03 - Mobile HUD Polish (Translucent Overlays, Touch Targets, Settings Grouping) & `oem-brand` Test Isolation
+
+- Preserved the mobile translucent HUD design (live canvas visible beneath drawers and Jog Dock with zero `backdrop-filter: blur`) while fixing control-on-control collisions, overflows, and touch targets:
+  - `www/lib/workbench-controller.js`, `www/preview.js`, `www/preview.css`: Mounted `#work-coordinates-panel` into `Prepare & Cut` and `.project-safe-z-panel` into `Geometry`; positioned `Motion-only recovery preview` and canvas warnings dynamically clear of `.canvas-job-label` / `#canvas-toolbar` / `.bottom-nav`; set `.workbench-drawer` bottom above `#canvas-toolbar`; added text-shadow contrast; made `.workflow-stepper` 5-column non-overflowing on mobile; wrapped `#canvas-toolbar` clear of `#mb-jog-dock-toggle`; and enforced `>=44px` tap targets.
+  - `www/machine-bar.js`, `www/style.css`, `test/firmware/operator-lock.test.mjs`: Separated `#mb-operator-toggle` into its own in-flow slot (`>=44px`), stacked `#mb-xyz` onto 2 lines (`M:` / `W:`) under `420px` so Work Y/Z aren't truncated, sized `Pause`/`Stop` to `48px`, wrapped `.machine-jog-top-row` so `#mb-jog-settings-toggle` clears `"mm"`, enlarged Jog controls and Go-to-XYZ inputs to `44px`, and styled `#cnc-lic-upgrade-link` with proper spacing in `#cnc-license-dialog`.
+  - `www/index.html`, `www/app.js`, `www/style.css`: Unstuck `header.status-header` below `640px`, grouped `#settings-view` into 4 `<details class="settings-group">` accordions (reducing initial scroll height from `8685px` to `2415px`), renamed duplicate `"Settings"` card to `"Device & Network"`, added `syncProbeModeFields()` progressive disclosure for `Native` vs `External`/`Hybrid` probing, aligned `#files` helper copy, and styled `input[type="file"]`.
+  - `test/mock/oem-brand.test.mjs`: Isolated `startMockServer` with a temp `mockRoot` and removed leaked `dev/mock-sd/esp32-cnc/brand.json`.
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED** and live `390×844` mobile browser audit **PASSED** (`0` console errors, `0` failed requests, `0px` horizontal overflow).
+
 ## 2026-12-03 - PYR-48 OEM White-Label Branding (`brand.json`) & Dual License
 
 - Updated `LICENSE` to dual-license (`GPL-3.0-or-later` for community + Commercial OEM Partner License) and authored `docs/oem-licensing.md`.

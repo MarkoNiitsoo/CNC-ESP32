@@ -6748,12 +6748,15 @@ function draw() {
     };
     drawRecoveryMarker(visual.interruptionMarker, '#ff5f69', 'INTERRUPTED');
     drawRecoveryMarker(visual.resumeMarker, '#62b0ff', 'RESUME AT SAFE Z');
+    const jobLabelEl = document.querySelector('.canvas-job-label');
+    const jobLabelBottom = jobLabelEl ? Math.ceil(jobLabelEl.getBoundingClientRect().bottom - rect.top) : 0;
+    const recoveryBadgeY = Math.max(12, jobLabelBottom + 8);
     ctx.save();
     ctx.fillStyle = 'rgba(8, 16, 21, 0.78)';
-    ctx.fillRect(12, 12, 188, 24);
+    ctx.fillRect(12, recoveryBadgeY, 188, 24);
     ctx.fillStyle = '#dce8ee';
     ctx.font = '700 11px system-ui, sans-serif';
-    ctx.fillText('Motion-only recovery preview', 20, 28);
+    ctx.fillText('Motion-only recovery preview', 20, recoveryBadgeY + 16);
     ctx.restore();
   }
   if (layers.zero) {
@@ -6862,14 +6865,23 @@ function draw() {
   if (workflow?.frame.mode === 'manual-unhomed') canvasWarnings.push('UNHOMED POSITION');
   if (workflow?.verification.type === 'skipped') canvasWarnings.push('PHYSICAL CHECK SKIPPED');
   if (canvasWarnings.length) {
+    const toolbarRect = document.getElementById('canvas-toolbar')?.getBoundingClientRect();
+    const navRect = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+    const bottomObstacleTop = Math.min(
+      toolbarRect && toolbarRect.height > 0 ? toolbarRect.top : Infinity,
+      navRect && navRect.height > 0 ? navRect.top : Infinity,
+    );
+    const safeBottomY = Number.isFinite(bottomObstacleTop)
+      ? Math.min(h - 38, Math.max(12, Math.floor(bottomObstacleTop - rect.top) - 34))
+      : Math.max(12, h - 140);
     ctx.save();
     ctx.font = '700 11px system-ui, sans-serif';
     const label = canvasWarnings.join(' · ');
     const width = Math.min(w - 24, ctx.measureText(label).width + 20);
     ctx.fillStyle = 'rgba(140, 68, 12, 0.9)';
-    ctx.fillRect(12, h - 38, width, 26);
+    ctx.fillRect(12, safeBottomY, width, 26);
     ctx.fillStyle = '#fff4df';
-    ctx.fillText(label, 22, h - 21);
+    ctx.fillText(label, 22, safeBottomY + 17);
     ctx.restore();
   }
 }
