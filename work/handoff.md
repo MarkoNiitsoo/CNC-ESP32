@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - PYR-8 Pro Firmware Build, ESP Web Tools Flasher & R2 OTA Pipeline
+
+- `esp32cnc-pro`: Implemented `scripts/build-pro.mjs` (merged factory `.bin`, OTA `.bin`, `sd-release/`, `ota-manifest.json`), `web-flasher/` (ESP Web Tools 1-click USB installer + `npm run flasher:dev`), `scripts/publish-release.mjs` (Cloudflare R2 publisher), and `test/build-pipeline.test.mjs`. Real `esp32cam-pro` build **SUCCESS** (RAM 30.2%, Flash 85.5%).
+- Next: **PYR-49** physical hardware acceptance test on CNC (`dist/sd-release/` or `npm run flasher:dev`) and/or **PYR-48** (`brand.json` OEM support).
+
 ## 2026-12-03 - PYR-7 48-bit ESP32 Chip ID & 1-Year Update Window (`upd`)
 
 - `docs/licensing.md`, `src/cnc_module.h/.cpp`, `src/main.cpp`, `dev/license-crypto.mjs`, `dev/mock-server.mjs`, `www/lib/modules.js`, `www/app.js`: Added 48-bit `chipId` (`ESP.getEfuseMac() & 0xFFFFFFFFFFFFULL`) and offline `upd: YYYYMMDD` build-date window verification (keeping legacy 6-char `deviceId` backwards compatibility).

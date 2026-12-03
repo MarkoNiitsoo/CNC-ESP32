@@ -1,4 +1,12 @@
 # Progress
+## 2026-12-03 - PYR-8 Pro Firmware Build, ESP Web Tools Flasher & R2 OTA Pipeline
+
+- Implemented the end-to-end release pipeline in private `esp32cnc-pro`:
+  - `scripts/build-pro.mjs`: overlays `pro_src/` + `pro_www/`, compiles `esp32cam-pro` (**SUCCESS**, RAM **30.2%**, Flash **85.5%**), merges `dist/esp32cnc-pro-factory.bin` (`1,753,376` B, `0x1000`/`0x8000`/`0xe000`/`0x10000`), outputs `dist/esp32cnc-pro-ota.bin` (`1,687,840` B), `dist/www-pro/` (`82` files), `dist/sd-release/`, `dist/ota-manifest.json`, and `dist/web-flasher/manifest-pro.json`.
+  - `web-flasher/` + `scripts/serve-flasher.mjs` (`npm run flasher:dev`): standalone ESP Web Tools 1-click USB installer.
+  - `scripts/publish-release.mjs` + `docs/release-and-ota.md`: SHA-256 verified Cloudflare R2 publisher (`esp32cnc-releases` -> `releases.pyramiiditalu.eu`).
+  - Verified `npm run test:build`, `npm run publish:dry-run`, and `pio test -e native` (**6/6 PASSED**).
+
 ## 2026-12-03 - PYR-7 48-bit ESP32 Chip ID & 1-Year Update Window (`upd`)
 
 - Authored `docs/licensing.md` defining 48-bit eFuse MAC `chipId` binding, `CNC1-...` ECDSA P-256 tokens with `upd: YYYYMMDD` perpetual + 1-year firmware updates window, and the shared Cloudflare Workers + D1 + Stripe architecture on `api.pyramiiditalu.eu` (`esp32cnc_pro`, `esp32cnc_cam`, `esp32cnc_tool`, `esp32cnc_auto`, `esp32cnc_renew`).
