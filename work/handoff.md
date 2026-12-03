@@ -3692,3 +3692,8 @@ No firmware upload is required.
 - `www/preview.js` now requires `zeroRevision > previousRevision` for direct and touch-plate Z Zero frame confirmation. It accepts raw-capture-free WS Work Zero only when the trusted active frame, active homed decision, finite machine reference, and home session all match. A stale saved Work Zero blocks readiness and dry-run validation with “Set Work Zero again”; Z Zero does not rewrite stale XY evidence.
 - Bounds/Aircut readiness actions show live status for blocked, running, complete, or failed outcomes and reject repeated concurrent invocations. `dev/mock-server.mjs` stamps `zeroRevision` after successful Work Zero and Z Zero transactions so browser tests match firmware semantics.
 - Validation: UI focused suite 105/105 passed; mock-server suite 75/75 passed with loopback access. Hardware retest after Home All + fresh Work Zero and SD deployment remain outstanding.
+
+## 2026-12-03 handoff: US-03 Configurable GPIO Management (PYR-36)
+
+- GPIO configuration and live I/O test panel are available in Settings (`#gpio-settings-panel`) backed by `/api/gpio*` on both ESP32 firmware and `dev/mock-server.mjs`.
+- Next story: US-04 Universal Probing System (`PYR-37`) building on `GpioManager` (`ToolSetter` / `TouchPlate`) and `IControllerAdapter`.

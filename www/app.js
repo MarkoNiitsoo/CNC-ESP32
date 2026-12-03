@@ -30,6 +30,22 @@ const controllerApplyBtn = document.querySelector('#controller-apply-btn');
 const controllerDetectBtn = document.querySelector('#controller-detect-btn');
 const controllerSettingsStatus = document.querySelector('#controller-settings-status');
 const controllerCapabilitiesList = document.querySelector('#controller-capabilities-list');
+const gpioBoardSelect = document.querySelector('#gpio-board-select');
+const gpioPinSelect = document.querySelector('#gpio-pin-select');
+const gpioFunctionSelect = document.querySelector('#gpio-function-select');
+const gpioModeSelect = document.querySelector('#gpio-mode-select');
+const gpioPullSelect = document.querySelector('#gpio-pull-select');
+const gpioDebounceInput = document.querySelector('#gpio-debounce-ms');
+const gpioPwmFreqInput = document.querySelector('#gpio-pwm-freq');
+const gpioActiveLowInput = document.querySelector('#gpio-active-low');
+const gpioSafeDefaultInput = document.querySelector('#gpio-safe-default');
+const gpioAddBtn = document.querySelector('#gpio-add-btn');
+const gpioSaveBtn = document.querySelector('#gpio-save-btn');
+const gpioSafeBtn = document.querySelector('#gpio-safe-btn');
+const gpioRefreshBtn = document.querySelector('#gpio-refresh-btn');
+const gpioPinWarning = document.querySelector('#gpio-pin-warning');
+const gpioSettingsStatus = document.querySelector('#gpio-settings-status');
+const gpioConfiguredList = document.querySelector('#gpio-configured-list');
 const refreshMachineConfigButton = document.querySelector('#refresh-machine-config');
 const machineConfigForms = [...document.querySelectorAll('[data-machine-group]')];
 const softwareEndstopStatus = document.querySelector('#software-endstop-status');
@@ -94,6 +110,9 @@ uploadThumbnailPromise.then((mod) => { uploadThumbnailModule = mod; }).catch(() 
 const toolChangeSettingsPromise = import('/lib/tool-change-settings.js');
 const thumbnailSettingsPromise = import('/lib/thumbnail-settings.js');
 const controllerAdapterPromise = import('/lib/controller-adapter.js');
+const gpioConfigPromise = import('/lib/gpio-config.js');
+let gpioConfigModule = null;
+let gpioState = { boardProfile: 'esp32cam', boardPins: [], pins: [] };
 let controllerAdapterModule = null;
 let currentControllerState = null;
 const thumbnailViewMode = document.querySelector('#thumbnail-view-mode');
@@ -1638,9 +1657,244 @@ controllerDetectBtn?.addEventListener('click', async () => {
   }
 });
 
+function updateGpioPinWarning() {
+  if (!gpioPinWarning || !gpioConfigModule) return;
+  const pinNum = Number(gpioPinSelect?.value || 0);
+  const desc = gpioConfigModule.findPinDescriptor(gpioState.boardProfile, pinNum);
+  if (!desc) {
+    gpioPinWarning.textContent = '';
+    return;
+  }
+  const caps = [
+    desc.canInput ? 'IN' : null,
+    desc.canOutput ? 'OUT' : null,
+    desc.canPwm ? 'PWM' : null,
+    desc.canAnalog ? 'ADC' : null,
+  ].filter(Boolean).join('/');
+  const notes = [caps ? `Capabilities: ${caps}` : ''];
+  if (desc.warning) notes.push(`Warning: ${desc.warning}`);
+  if (desc.reserved) notes.push(`Reserved: ${desc.reserveReason || 'system'}`);
+  gpioPinWarning.textContent = notes.filter(Boolean).join(' · ');
+}
+
+function populateGpioSelectors(profileId) {
+  if (!gpioConfigModule) return;
+  const pins = gpioConfigModule.getBoardPins(profileId);
+  if (gpioPinSelect) {
+    const prev = gpioPinSelect.value;
+    gpioPinSelect.innerHTML = pins
+      .map((p) => {
+        const suffix = p.reserved ? ` (Reserved: ${p.reserveReason || 'system'})` : (p.warning ? ` (${p.warning})` : '');
+        return `<option value="${p.pin}" ${p.reserved ? 'disabled' : ''}>${html(p.label + suffix)}</option>`;
+      })
+      .join('');
+    const firstFree = pins.find((p) => !p.reserved);
+    if (prev && pins.some((p) => String(p.pin) === String(prev) && !p.reserved)) {
+      gpioPinSelect.value = prev;
+    } else if (firstFree) {
+      gpioPinSelect.value = String(firstFree.pin);
+    }
+  }
+  if (gpioFunctionSelect && !gpioFunctionSelect.options.length) {
+    gpioFunctionSelect.innerHTML = gpioConfigModule.GPIO_FUNCTIONS
+      .map((f) => `<option value="${html(f.id)}">${html(f.label)} (${f.direction})</option>`)
+      .join('');
+  }
+  if (gpioModeSelect && !gpioModeSelect.options.length) {
+    gpioModeSelect.innerHTML = gpioConfigModule.GPIO_MODES
+      .map((m) => `<option value="${html(m.id)}">${html(m.label)}</option>`)
+      .join('');
+  }
+  if (gpioPullSelect && !gpioPullSelect.options.length) {
+    gpioPullSelect.innerHTML = gpioConfigModule.GPIO_PULL_MODES
+      .map((p) => `<option value="${html(p.id)}">${html(p.label)}</option>`)
+      .join('');
+  }
+  updateGpioPinWarning();
+}
+
+function renderGpioSettings(data) {
+  if (!gpioConfigModule || !data) return;
+  gpioState = {
+    boardProfile: data.boardProfile || gpioState.boardProfile || 'esp32cam',
+    boardPins: Array.isArray(data.boardPins) ? data.boardPins : gpioConfigModule.getBoardPins(gpioState.boardProfile),
+    pins: Array.isArray(data.pins) ? data.pins : [],
+  };
+  if (gpioBoardSelect && document.activeElement !== gpioBoardSelect) {
+    gpioBoardSelect.value = gpioState.boardProfile;
+  }
+  populateGpioSelectors(gpioState.boardProfile);
+  if (gpioSettingsStatus) {
+    gpioSettingsStatus.textContent = `Board: ${gpioState.boardProfile} · Configured pins: ${gpioState.pins.length}`;
+  }
+  if (gpioConfiguredList) {
+    if (!gpioState.pins.length) {
+      gpioConfiguredList.innerHTML = '<p class="form-hint">No GPIO pins configured yet.</p>';
+      return;
+    }
+    gpioConfiguredList.innerHTML = gpioState.pins
+      .map((cfg) => {
+        const fnMeta = gpioConfigModule.getFunctionMeta(cfg.function);
+        const fnLabel = fnMeta ? fnMeta.label : cfg.function;
+        const st = cfg.state || {};
+        const isOutput = cfg.mode === 'digital_output' || cfg.mode === 'pwm_output';
+        const isAnalog = cfg.mode === 'analog_input';
+        const active = Boolean(isOutput ? st.outputLogical : st.logicalState);
+        const stateText = isAnalog
+          ? `ADC ${Number(st.filteredAnalog || 0)} (raw ${Number(st.rawAnalog || 0)})`
+          : (active ? 'ACTIVE' : 'INACTIVE');
+        const pwmInput = cfg.mode === 'pwm_output'
+          ? `<input class="gpio-pwm-duty" type="number" min="0" max="255" value="${Number(st.pwmDuty || 0)}" data-gpio-pwm="${cfg.pin}" aria-label="PWM duty">`
+          : '';
+        const testBtn = isOutput
+          ? `<button type="button" data-gpio-test="${cfg.pin}" data-next-active="${active ? '0' : '1'}" data-requires-live-control>${active ? 'Turn OFF' : 'Turn ON'}</button>`
+          : '';
+        return `<div class="gpio-pin-row">
+          <div class="gpio-pin-meta">
+            <strong>GPIO${cfg.pin}</strong>
+            <span>${html(fnLabel)}</span>
+            <span class="form-hint">${html(cfg.mode)} · ${html(cfg.pull || 'none')} · ${cfg.activeLow ? 'NC' : 'NO'}</span>
+            <span class="gpio-state-pill ${active ? 'is-active' : ''}">${html(stateText)}</span>
+          </div>
+          <div class="gpio-pin-actions">
+            ${pwmInput}
+            ${testBtn}
+            <button type="button" data-gpio-remove="${cfg.pin}" data-requires-live-control>Remove</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+  }
+}
+
+async function loadGpioConfig() {
+  if (!gpioConfiguredList) return null;
+  gpioConfigModule ||= await gpioConfigPromise.catch(() => null);
+  if (!gpioConfigModule) return null;
+  const res = await fetch('/api/gpio');
+  const data = await readJson(res);
+  if (res.ok) renderGpioSettings(data);
+  return data;
+}
+
+gpioBoardSelect?.addEventListener('change', () => {
+  if (!gpioConfigModule) return;
+  const nextProfile = gpioBoardSelect.value || 'esp32cam';
+  gpioState.boardProfile = nextProfile;
+  gpioState.pins = gpioState.pins.filter((p) => gpioConfigModule.validatePinConfig(nextProfile, p).ok);
+  renderGpioSettings(gpioState);
+});
+
+gpioPinSelect?.addEventListener('change', updateGpioPinWarning);
+
+gpioAddBtn?.addEventListener('click', () => {
+  if (!gpioConfigModule) return;
+  const cfg = {
+    pin: Number(gpioPinSelect?.value || 0),
+    function: gpioFunctionSelect?.value || 'none',
+    mode: gpioModeSelect?.value || 'disabled',
+    pull: gpioPullSelect?.value || 'none',
+    activeLow: Boolean(gpioActiveLowInput?.checked),
+    safeDefault: Boolean(gpioSafeDefaultInput?.checked),
+    debounceMs: Number(gpioDebounceInput?.value ?? 20),
+    pwmFreqHz: Number(gpioPwmFreqInput?.value ?? 5000),
+    pwmResolutionBits: 8,
+    pwmSafeDuty: 0,
+  };
+  const nextPins = gpioState.pins.filter((p) => Number(p.pin) !== cfg.pin);
+  if (cfg.mode !== 'disabled') {
+    nextPins.push(cfg);
+  }
+  const check = gpioConfigModule.validatePinList(gpioState.boardProfile, nextPins);
+  if (!check.ok) {
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = check.error;
+    return;
+  }
+  gpioState.pins = nextPins;
+  renderGpioSettings(gpioState);
+  if (gpioSettingsStatus) {
+    gpioSettingsStatus.textContent = `Staged GPIO${cfg.pin}. Click Save GPIO Config to persist.`;
+  }
+});
+
+gpioSaveBtn?.addEventListener('click', async () => {
+  if (!gpioConfigModule) return;
+  gpioSaveBtn.disabled = true;
+  try {
+    const res = await fetch('/api/gpio/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        boardProfile: gpioState.boardProfile,
+        pins: gpioState.pins,
+      }),
+    });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to save GPIO config');
+    renderGpioSettings(data);
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = 'GPIO configuration saved.';
+  } catch (err) {
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = err.message;
+  } finally {
+    gpioSaveBtn.disabled = false;
+  }
+});
+
+gpioSafeBtn?.addEventListener('click', async () => {
+  gpioSafeBtn.disabled = true;
+  try {
+    const res = await fetch('/api/gpio/safe', { method: 'POST' });
+    const data = await readJson(res);
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'Failed to apply safe defaults');
+    renderGpioSettings(data);
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = 'All GPIO outputs set to safe defaults.';
+  } catch (err) {
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = err.message;
+  } finally {
+    gpioSafeBtn.disabled = false;
+  }
+});
+
+gpioRefreshBtn?.addEventListener('click', () => {
+  loadGpioConfig().catch((err) => {
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = err.message;
+  });
+});
+
+gpioConfiguredList?.addEventListener('click', async (event) => {
+  const testBtn = event.target.closest('[data-gpio-test]');
+  if (testBtn) {
+    const pin = Number(testBtn.dataset.gpioTest);
+    const active = testBtn.dataset.nextActive === '1';
+    const dutyEl = gpioConfiguredList.querySelector(`[data-gpio-pwm="${pin}"]`);
+    const pwmDuty = dutyEl ? Number(dutyEl.value || 0) : 0;
+    try {
+      const res = await fetch('/api/gpio/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, active, pwmDuty }),
+      });
+      const data = await readJson(res);
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'GPIO test failed');
+      renderGpioSettings(data);
+    } catch (err) {
+      if (gpioSettingsStatus) gpioSettingsStatus.textContent = err.message;
+    }
+    return;
+  }
+  const removeBtn = event.target.closest('[data-gpio-remove]');
+  if (removeBtn) {
+    const pin = Number(removeBtn.dataset.gpioRemove);
+    gpioState.pins = gpioState.pins.filter((p) => Number(p.pin) !== pin);
+    renderGpioSettings(gpioState);
+    if (gpioSettingsStatus) gpioSettingsStatus.textContent = `Removed GPIO${pin}. Click Save GPIO Config to persist.`;
+  }
+});
+
 async function init() {
   bootingInitialRoute = true;
   controllerAdapterModule = await controllerAdapterPromise.catch(() => null);
+  gpioConfigModule = await gpioConfigPromise.catch(() => null);
   const initialView = await resolveInitialView();
   showView(initialView);
   const motion = await motionSettingsPromise;
@@ -1660,6 +1914,7 @@ async function init() {
   window.CncTelemetry?.subscribe('log', applyLogs);
   window.CncTelemetry?.start();
   loadControllerConfig().catch(() => {});
+  loadGpioConfig().catch(() => {});
   renderCurrentJob();
   renderModulesLicensePanel();
   await ensureViewData(initialView);
@@ -1685,6 +1940,7 @@ async function ensureViewData(viewName) {
     await loadToolChangeSettings().catch((err) => {
       if (toolChangeSettingsResult) toolChangeSettingsResult.textContent = err.message;
     });
+    await loadGpioConfig().catch(() => {});
     return;
   }
   if (viewName === 'logs' && !logsLoadedOnce) {

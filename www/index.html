@@ -118,6 +118,55 @@
           <p id="controller-settings-status" class="form-hint">Loading controller configuration...</p>
           <div id="controller-capabilities-list" class="controller-capabilities-list"></div>
         </section>
+        <section id="gpio-settings-panel" class="panel gpio-settings-panel">
+          <div class="panel-title-row">
+            <div><h2>GPIO Expansion &amp; I/O</h2><p class="form-hint">Map free ESP32 pins to probes, tool power, and accessories with safe startup defaults.</p></div>
+            <div class="controller-actions-row">
+              <button id="gpio-refresh-btn" type="button">Refresh</button>
+              <button id="gpio-safe-btn" type="button" data-requires-live-control>All Safe Off</button>
+            </div>
+          </div>
+          <div class="device-settings-form">
+            <label for="gpio-board-select">Board profile
+              <select id="gpio-board-select">
+                <option value="esp32cam">AI-Thinker ESP32-CAM</option>
+                <option value="esp32-devkit">ESP32 DevKit v1</option>
+                <option value="esp32-s3">ESP32-S3 DevKitC</option>
+              </select>
+            </label>
+            <label for="gpio-pin-select">GPIO pin
+              <select id="gpio-pin-select"></select>
+            </label>
+            <label for="gpio-function-select">Function
+              <select id="gpio-function-select"></select>
+            </label>
+            <label for="gpio-mode-select">Mode
+              <select id="gpio-mode-select"></select>
+            </label>
+            <label for="gpio-pull-select">Pull resistor
+              <select id="gpio-pull-select"></select>
+            </label>
+            <label for="gpio-debounce-ms">Debounce (ms)
+              <input id="gpio-debounce-ms" type="number" min="0" max="5000" value="20">
+            </label>
+            <label for="gpio-pwm-freq">PWM freq (Hz)
+              <input id="gpio-pwm-freq" type="number" min="1" max="40000" value="5000">
+            </label>
+            <label class="gpio-checkbox-label" for="gpio-active-low">
+              <input id="gpio-active-low" type="checkbox"> NC / Active-LOW
+            </label>
+            <label class="gpio-checkbox-label" for="gpio-safe-default">
+              <input id="gpio-safe-default" type="checkbox"> Safe default ON
+            </label>
+            <div class="controller-actions-row">
+              <button id="gpio-add-btn" type="button" data-requires-live-control>Add / Update Pin</button>
+              <button id="gpio-save-btn" type="button" data-requires-live-control>Save GPIO Config</button>
+            </div>
+          </div>
+          <p id="gpio-pin-warning" class="form-hint"></p>
+          <p id="gpio-settings-status" class="form-hint">Loading GPIO configuration...</p>
+          <div id="gpio-configured-list" class="gpio-configured-list"></div>
+        </section>
         <section class="panel hardware-info-panel">
           <div class="panel-title-row">
             <div><h2>Hardware Info</h2><p class="form-hint">Cached immediately, refreshed from Marlin M115 while idle.</p></div>

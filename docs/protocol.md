@@ -1078,3 +1078,21 @@ Sets explicit work coordinates `{ x?, y?, z?, wcs?, method? }` (`method`: `"auto
 ### `machineFrameJson` Additions
 
 Includes `activeWcs`, `coordinateMethod`, `controllerResetDetected`, and `invalidationReason`.
+
+## Configurable GPIO Management (US-03)
+
+### `GET /api/gpio`
+
+Returns the active `boardProfile` (`esp32cam` | `esp32-devkit` | `esp32-s3`), `boardPins` descriptors (with `reserved`, `reserveReason`, `canInput`, `canOutput`, `canPwm`, `canAnalog`, `hasInternalPull`, `activeLowHardware`, `warning`), and configured `pins` with live `state` (`rawLevel`, `debouncedLevel`, `logicalState`, `rawAnalog`, `filteredAnalog`, `outputLogical`, `pwmDuty`).
+
+### `POST /api/gpio/config`
+
+Validates and persists `{ boardProfile, pins }` to NVS (`gpio`) and SD `/esp32-cnc/gpio.json`. Rejects reserved pins, direction/mode mismatches, duplicate pins/functions, and safety-critical outputs (`tool_power`, `pwm_enable`) with `safeDefault: true`. Applies safe physical output levels before setting `pinMode(..., OUTPUT)`.
+
+### `POST /api/gpio/test`
+
+Toggles a configured digital or PWM output (`{ pin, active, pwmDuty? }`). In the mock server, also supports `{ action: "simulate-input", pin, rawLevel?, rawAnalog? }` for automated testing.
+
+### `POST /api/gpio/safe`
+
+Immediately forces all configured outputs back to their `safeDefault` / `pwmSafeDuty` states. Also invoked automatically on boot and inside `performJobStop()`.

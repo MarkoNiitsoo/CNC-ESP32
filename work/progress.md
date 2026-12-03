@@ -3961,3 +3961,10 @@ The following legacy endpoints and assumptions are retained temporarily during P
 - Bounds Check/Aircut now show accessible readiness feedback and serialize repeated attempts. The mock server defaults `zeroRevision` to zero and stamps it after successful Work Zero/Z Zero operations.
 - Focused UI tests: 105/105 passed across Work Zero validation, ownership, job workflow, machine controls, and Phase 2 end-to-end. Mock-server suite: 75/75 passed (requires local loopback access).
 - Hardware validation and SD deployment were not performed.
+
+## 2026-12-03: US-03 Configurable GPIO Management (PYR-36)
+
+- Implemented `src/gpio_manager.h/.cpp` with board profiles (`esp32cam`, `esp32-devkit`, `esp32-s3`), all 13 GPIO functions, digital IN/OUT, PWM, ADC EMA filtering, debounce, NO/NC logic, and safety-critical `safeDefault=false` validation.
+- Integrated into `src/main.cpp` with `/api/gpio`, `/api/gpio/config`, `/api/gpio/test`, `/api/gpio/safe`, NVS `"gpio"` + SD `/esp32-cnc/gpio.json` persistence, 10 ms input polling, glitch-free output init, and safe-off on boot and `performJobStop()`.
+- Added `www/lib/gpio-config.js`, `dev/mock-server.mjs` `/api/gpio*` routes, and `#gpio-settings-panel` in `www/index.html` / `www/app.js` / `www/style.css`.
+- Verification: `pio test -e native` 48/48 passed (`test_gpio_manager` 6/6), `npm test` 95/95 files (995/995 tests) passed, `pio run -e esp32cam` SUCCESS (RAM 30.0%, Flash 83.8%).

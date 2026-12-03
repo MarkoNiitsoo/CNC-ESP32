@@ -26,6 +26,7 @@
 #include "license_pubkey.h"
 #include "controller_adapter.h"
 #include "work_coordinates.h"
+#include "gpio_manager.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -55,6 +56,9 @@ constexpr const char *kControllerPrefsNamespace = "controller";
 constexpr const char *kControllerConfigPath = "/esp32-cnc/controller.json";
 constexpr const char *kWorkAreasPath = "/esp32-cnc/work-areas.json";
 constexpr size_t kMaxWorkAreas = 16;
+constexpr const char *kGpioPrefsNamespace = "gpio";
+constexpr const char *kGpioConfigPath = "/esp32-cnc/gpio.json";
+constexpr uint32_t kGpioPollIntervalMs = 10;
 constexpr const char *kToolChangePrefsNamespace = "toolchange";
 constexpr const char *kRecoveryPrefsNamespace = "recovery";
 constexpr const char *kRecoveryPrefsActiveJobKey = "activeJob";
@@ -10583,7 +10587,10 @@ void handlePausedManualInterruption() {
                   "Direct Resume invalidated. Wait for RECOVERY_REQUIRED before manual movement."));
 }
 
+void applyAllGpioHardwareSafe();
+
 MachineOperationResult performJobStop() {
+  applyAllGpioHardwareSafe();
   if (jobStartCommandActive()) {
     // Stop during PREPARING: cancel the in-flight job.start with one terminal
     // ABORTED_BY_STOP result. The stop sequence below replaces the preamble
@@ -12796,6 +12803,303 @@ void handleWorkAreasActivate() {
                   "\",\"frame\":" + machineFrameJson() + "}");
 }
 
+GpioManager gpioManager;
+Preferences gpioPrefs;
+uint32_t lastGpioPollMs = 0;
+
+uint8_t gpioPwmChannelForPin(uint8_t pin) {
+  uint8_t ch = 0;
+  for (const auto &cfg : gpioManager.getConfigurations()) {
+    if (cfg.mode == GpioPinMode::PwmOutput) {
+      if (cfg.pin == pin) return ch;
+      if (ch < 15) ++ch;
+    }
+  }
+  return 0;
+}
+
+void applyGpioPinHardware(const GpioPinConfig &cfg, bool logicalActive, uint16_t pwmDuty) {
+  if (cfg.mode == GpioPinMode::DigitalOutput) {
+    const int level = GpioManager::computePhysicalOutputLevel(cfg, logicalActive) ? HIGH : LOW;
+    digitalWrite(cfg.pin, level);
+    pinMode(cfg.pin, OUTPUT);
+    digitalWrite(cfg.pin, level);
+  } else if (cfg.mode == GpioPinMode::PwmOutput) {
+    const uint8_t ch = gpioPwmChannelForPin(cfg.pin);
+    ledcSetup(ch, cfg.pwmFreqHz, cfg.pwmResolutionBits);
+    ledcAttachPin(cfg.pin, ch);
+    ledcWrite(ch, logicalActive ? pwmDuty : 0);
+  } else if (cfg.mode == GpioPinMode::DigitalInput) {
+    uint8_t arduinoMode = INPUT;
+    if (cfg.pull == GpioPullMode::PullUp) arduinoMode = INPUT_PULLUP;
+    else if (cfg.pull == GpioPullMode::PullDown) arduinoMode = INPUT_PULLDOWN;
+    pinMode(cfg.pin, arduinoMode);
+  } else if (cfg.mode == GpioPinMode::AnalogInput) {
+    pinMode(cfg.pin, INPUT);
+  }
+}
+
+void applyAllGpioHardwareSafe() {
+  gpioManager.applyAllSafeDefaults();
+  for (const auto &cfg : gpioManager.getConfigurations()) {
+    applyGpioPinHardware(cfg, cfg.safeDefault, cfg.pwmSafeDuty);
+  }
+}
+
+void serializeGpioConfigToDoc(JsonDocument &doc) {
+  doc["boardProfile"] = GpioManager::boardProfileToString(gpioManager.getBoardProfile());
+  JsonArray pins = doc["pins"].to<JsonArray>();
+  for (const auto &cfg : gpioManager.getConfigurations()) {
+    JsonObject obj = pins.add<JsonObject>();
+    obj["pin"] = cfg.pin;
+    obj["function"] = GpioManager::functionToString(cfg.function);
+    obj["mode"] = GpioManager::pinModeToString(cfg.mode);
+    obj["pull"] = GpioManager::pullModeToString(cfg.pull);
+    obj["activeLow"] = cfg.activeLow;
+    obj["safeDefault"] = cfg.safeDefault;
+    obj["debounceMs"] = cfg.debounceMs;
+    obj["analogAlpha"] = cfg.analogAlpha;
+    obj["pwmFreqHz"] = cfg.pwmFreqHz;
+    obj["pwmResolutionBits"] = cfg.pwmResolutionBits;
+    obj["pwmSafeDuty"] = cfg.pwmSafeDuty;
+    if (!cfg.customName.empty()) {
+      obj["customName"] = cfg.customName.c_str();
+    }
+  }
+}
+
+bool applyGpioConfigFromDoc(const JsonDocument &doc, std::string &errOut) {
+  BoardProfileId profile = gpioManager.getBoardProfile();
+  if (doc["boardProfile"].is<const char *>()) {
+    if (!GpioManager::parseBoardProfile(doc["boardProfile"].as<const char *>(), profile)) {
+      errOut = "Unsupported boardProfile";
+      return false;
+    }
+  }
+  gpioManager.setBoardProfile(profile);
+
+  std::vector<GpioPinConfig> nextConfigs;
+  if (doc["pins"].is<JsonArrayConst>()) {
+    for (JsonObjectConst item : doc["pins"].as<JsonArrayConst>()) {
+      GpioPinConfig cfg;
+      cfg.pin = static_cast<uint8_t>(item["pin"] | 0);
+      if (item["function"].is<const char *>()) {
+        if (!GpioManager::parseFunction(item["function"].as<const char *>(), cfg.function)) {
+          errOut = "Unsupported GPIO function";
+          return false;
+        }
+      }
+      if (item["mode"].is<const char *>()) {
+        if (!GpioManager::parsePinMode(item["mode"].as<const char *>(), cfg.mode)) {
+          errOut = "Unsupported GPIO mode";
+          return false;
+        }
+      }
+      if (item["pull"].is<const char *>()) {
+        if (!GpioManager::parsePullMode(item["pull"].as<const char *>(), cfg.pull)) {
+          errOut = "Unsupported pull mode";
+          return false;
+        }
+      }
+      cfg.activeLow = item["activeLow"] | false;
+      cfg.safeDefault = item["safeDefault"] | false;
+      cfg.debounceMs = static_cast<uint16_t>(item["debounceMs"] | 20);
+      cfg.analogAlpha = static_cast<uint8_t>(item["analogAlpha"] | 32);
+      cfg.pwmFreqHz = static_cast<uint32_t>(item["pwmFreqHz"] | 5000);
+      cfg.pwmResolutionBits = static_cast<uint8_t>(item["pwmResolutionBits"] | 8);
+      cfg.pwmSafeDuty = static_cast<uint16_t>(item["pwmSafeDuty"] | 0);
+      if (item["customName"].is<const char *>()) {
+        cfg.customName = item["customName"].as<const char *>();
+      }
+      nextConfigs.push_back(cfg);
+    }
+  }
+
+  if (!gpioManager.setConfigurations(nextConfigs, errOut)) {
+    return false;
+  }
+  applyAllGpioHardwareSafe();
+  return true;
+}
+
+bool saveGpioConfig() {
+  JsonDocument doc;
+  serializeGpioConfigToDoc(doc);
+  String serialized;
+  serializeJson(doc, serialized);
+
+  if (gpioPrefs.begin(kGpioPrefsNamespace, false)) {
+    gpioPrefs.putString("cfg", serialized);
+    gpioPrefs.end();
+  }
+  if (sdMounted) {
+    if (!SD_MMC.exists("/esp32-cnc")) SD_MMC.mkdir("/esp32-cnc");
+    File f = SD_MMC.open(kGpioConfigPath, FILE_WRITE);
+    if (f) {
+      f.print(serialized);
+      f.close();
+    }
+  }
+  return true;
+}
+
+void loadGpioConfig() {
+  String raw;
+  if (gpioPrefs.begin(kGpioPrefsNamespace, true)) {
+    raw = gpioPrefs.getString("cfg", "");
+    gpioPrefs.end();
+  }
+  if (raw.length() == 0 && sdMounted && SD_MMC.exists(kGpioConfigPath)) {
+    File f = SD_MMC.open(kGpioConfigPath, FILE_READ);
+    if (f) {
+      raw = f.readString();
+      f.close();
+    }
+  }
+  if (raw.length() > 0) {
+    JsonDocument doc;
+    if (deserializeJson(doc, raw) == DeserializationError::Ok) {
+      std::string err;
+      if (applyGpioConfigFromDoc(doc, err)) {
+        return;
+      }
+      logSystemEvent("GPIO config rejected on load: " + String(err.c_str()));
+    }
+  }
+  gpioManager.setBoardProfile(BoardProfileId::Esp32Cam);
+  gpioManager.clearConfigurations();
+}
+
+void pollGpioInputs() {
+  const uint32_t nowMs = millis();
+  if (static_cast<uint32_t>(nowMs - lastGpioPollMs) < kGpioPollIntervalMs) {
+    return;
+  }
+  lastGpioPollMs = nowMs;
+  for (const auto &cfg : gpioManager.getConfigurations()) {
+    if (cfg.mode == GpioPinMode::DigitalInput) {
+      gpioManager.updateDigitalInput(cfg.pin, digitalRead(cfg.pin) == HIGH, nowMs);
+    } else if (cfg.mode == GpioPinMode::AnalogInput) {
+      gpioManager.updateAnalogInput(cfg.pin, static_cast<uint16_t>(analogRead(cfg.pin)));
+    }
+  }
+}
+
+String gpioStateJson() {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["boardProfile"] = GpioManager::boardProfileToString(gpioManager.getBoardProfile());
+
+  size_t pinCount = 0;
+  const GpioPinDescriptor *descriptors =
+      GpioManager::getBoardPins(gpioManager.getBoardProfile(), pinCount);
+  JsonArray boardPins = doc["boardPins"].to<JsonArray>();
+  for (size_t i = 0; i < pinCount; ++i) {
+    JsonObject p = boardPins.add<JsonObject>();
+    p["pin"] = descriptors[i].pin;
+    p["label"] = descriptors[i].label;
+    p["reserved"] = descriptors[i].reserved;
+    if (descriptors[i].reserveReason) p["reserveReason"] = descriptors[i].reserveReason;
+    p["canInput"] = descriptors[i].canInput;
+    p["canOutput"] = descriptors[i].canOutput;
+    p["canPwm"] = descriptors[i].canPwm;
+    p["canAnalog"] = descriptors[i].canAnalog;
+    p["hasInternalPull"] = descriptors[i].hasInternalPull;
+    p["activeLowHardware"] = descriptors[i].activeLowHardware;
+    if (descriptors[i].warning) p["warning"] = descriptors[i].warning;
+  }
+
+  JsonArray configs = doc["pins"].to<JsonArray>();
+  for (const auto &cfg : gpioManager.getConfigurations()) {
+    JsonObject c = configs.add<JsonObject>();
+    c["pin"] = cfg.pin;
+    c["function"] = GpioManager::functionToString(cfg.function);
+    c["mode"] = GpioManager::pinModeToString(cfg.mode);
+    c["pull"] = GpioManager::pullModeToString(cfg.pull);
+    c["activeLow"] = cfg.activeLow;
+    c["safeDefault"] = cfg.safeDefault;
+    c["debounceMs"] = cfg.debounceMs;
+    c["analogAlpha"] = cfg.analogAlpha;
+    c["pwmFreqHz"] = cfg.pwmFreqHz;
+    c["pwmResolutionBits"] = cfg.pwmResolutionBits;
+    c["pwmSafeDuty"] = cfg.pwmSafeDuty;
+    if (!cfg.customName.empty()) c["customName"] = cfg.customName.c_str();
+    const GpioRuntimeState *st = gpioManager.getRuntimeState(cfg.pin);
+    if (st) {
+      JsonObject s = c["state"].to<JsonObject>();
+      s["rawLevel"] = st->rawLevel;
+      s["debouncedLevel"] = st->debouncedLevel;
+      s["logicalState"] = st->logicalState;
+      s["rawAnalog"] = st->rawAnalog;
+      s["filteredAnalog"] = st->filteredAnalog;
+      s["outputLogical"] = st->outputLogical;
+      s["pwmDuty"] = st->pwmDuty;
+    }
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+void handleGpioGet() {
+  server.send(200, "application/json", gpioStateJson());
+}
+
+void handleGpioConfigPost() {
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON");
+    return;
+  }
+  std::string err;
+  if (!applyGpioConfigFromDoc(doc, err)) {
+    sendJsonError(400, String(err.c_str()));
+    return;
+  }
+  saveGpioConfig();
+  server.send(200, "application/json", gpioStateJson());
+}
+
+void handleGpioTestPost() {
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+    sendJsonError(400, "invalid JSON");
+    return;
+  }
+  const uint8_t pin = static_cast<uint8_t>(doc["pin"] | 0);
+  const GpioPinConfig *cfg = gpioManager.findConfigByPin(pin);
+  if (!cfg) {
+    sendJsonError(404, "GPIO pin is not configured");
+    return;
+  }
+  if (cfg->mode != GpioPinMode::DigitalOutput && cfg->mode != GpioPinMode::PwmOutput) {
+    sendJsonError(400, "Pin is not configured as output");
+    return;
+  }
+  const bool active = doc["active"] | false;
+  const uint16_t pwmDuty = static_cast<uint16_t>(doc["pwmDuty"] | 0);
+  if (!gpioManager.setOutputLogical(pin, active, pwmDuty)) {
+    sendJsonError(400, "Failed to set GPIO output state");
+    return;
+  }
+  const GpioRuntimeState *st = gpioManager.getRuntimeState(pin);
+  applyGpioPinHardware(*cfg, active, st ? st->pwmDuty : 0);
+  server.send(200, "application/json", gpioStateJson());
+}
+
+void handleGpioSafePost() {
+  applyAllGpioHardwareSafe();
+  server.send(200, "application/json", gpioStateJson());
+}
+
 void handleUpdatePage() {
   String body;
   body += "<header class=\"panel maintenance-header\"><h1>Firmware Update</h1>";
@@ -13299,6 +13603,10 @@ void startHttpServer() {
   operatorRoute("/api/work-areas", HTTP_POST, handleWorkAreasSave);
   operatorRoute("/api/work-areas", HTTP_DELETE, handleWorkAreasDelete);
   operatorRoute("/api/work-areas/activate", HTTP_POST, handleWorkAreasActivate);
+  httpRoute("/api/gpio", HTTP_GET, handleGpioGet);
+  operatorRoute("/api/gpio/config", HTTP_POST, handleGpioConfigPost);
+  operatorRoute("/api/gpio/test", HTTP_POST, handleGpioTestPost);
+  operatorRoute("/api/gpio/safe", HTTP_POST, handleGpioSafePost);
   httpRoute("/update", HTTP_GET, handleUpdatePage);
   server.on("/api/update", HTTP_POST,
             []() { logHttpRequest(); if (!operatorClaimRequiredSetting || requireOperatorControl()) handleUpdateComplete(); },
@@ -13413,6 +13721,7 @@ void setup() {
   logSystemEvent("License load complete valid=" + String(licenseState.valid ? "true" : "false") +
                  " tier=" + licenseState.tier);
   loadOperatorSettings();
+  loadGpioConfig();
   const bool operatorSecurityConfigured = operatorPinHash.length() > 0;
   logSystemEvent("Operator settings loaded configured=" +
                  String(operatorSecurityConfigured ? "true" : "false"));
@@ -13491,6 +13800,7 @@ void processWifiStaReconnect() {
 
 void loop() {
   server.handleClient();
+  pollGpioInputs();
   processWsCommandQueue();
   processMachineOperation();
   stageTelemetryUpdates();

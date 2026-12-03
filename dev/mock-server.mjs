@@ -21,6 +21,11 @@ import {
   normalizeWorkOffsetMethod,
   wcsSlotToPNumber,
 } from '../www/lib/work-coordinates.js';
+import {
+  BOARD_PROFILES,
+  getBoardPins,
+  validatePinList,
+} from '../www/lib/gpio-config.js';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
@@ -193,6 +198,11 @@ export async function createMockEnvironment(options = {}) {
   };
   const activeBackend = () => (controller.activeType === 'grbl' ? grbl : marlin);
   const wcs = { activeWcs: 'G54', lastMethod: 'auto' };
+  const gpio = {
+    boardProfile: 'esp32cam',
+    pins: [],
+    states: {},
+  };
   const frame = {
     machine: null, work: { ...activeBackend().position }, positionValid: true, workZeroMachine: null,
     homedAxes: { x: false, y: false, z: false }, homingEpoch: 0, homingSessionId: '',
@@ -242,7 +252,7 @@ export async function createMockEnvironment(options = {}) {
   };
   return {
     projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, grbl, controller, activeBackend,
-    wcs, runner, frame, jog, device, marlinLog,
+    wcs, gpio, runner, frame, jog, device, marlinLog,
     toolChangeSettings, recoveryCheckpoint, operator, license, startedAt: Date.now(),
   };
 }
@@ -1524,6 +1534,138 @@ export async function createMockServer(options = {}) {
         syncMockFrame(env);
         triggerStateSliceChange('machine', mockMachineSlice());
         return json(res, 200, { ok: true, activeWcs: env.wcs.activeWcs, frame: env.frame });
+      }
+      if (req.method === 'GET' && pathname === '/api/gpio') {
+        const boardPins = getBoardPins(env.gpio.boardProfile);
+        const pins = env.gpio.pins.map((cfg) => ({
+          ...cfg,
+          state: env.gpio.states[cfg.pin] || {
+            rawLevel: false,
+            debouncedLevel: false,
+            logicalState: Boolean(cfg.safeDefault),
+            rawAnalog: 0,
+            filteredAnalog: 0,
+            outputLogical: Boolean(cfg.safeDefault),
+            pwmDuty: Number(cfg.pwmSafeDuty || 0),
+          },
+        }));
+        return json(res, 200, {
+          ok: true,
+          boardProfile: env.gpio.boardProfile,
+          boardPins,
+          pins,
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/gpio/config') {
+        const body = await readJson(req);
+        const boardProfile = String(body.boardProfile || env.gpio.boardProfile || 'esp32cam');
+        if (!BOARD_PROFILES[boardProfile]) {
+          return json(res, 400, { ok: false, error: 'Unsupported boardProfile' });
+        }
+        const rawPins = Array.isArray(body.pins) ? body.pins : [];
+        const validation = validatePinList(boardProfile, rawPins);
+        if (!validation.ok) {
+          return json(res, 400, { ok: false, error: validation.error });
+        }
+        env.gpio.boardProfile = boardProfile;
+        env.gpio.pins = rawPins
+          .filter((p) => (p.mode || 'disabled') !== 'disabled')
+          .map((p) => ({
+            pin: Number(p.pin),
+            function: p.function || 'none',
+            mode: p.mode,
+            pull: p.pull || 'none',
+            activeLow: Boolean(p.activeLow),
+            safeDefault: Boolean(p.safeDefault),
+            debounceMs: Number(p.debounceMs ?? 20),
+            analogAlpha: Number(p.analogAlpha ?? 32),
+            pwmFreqHz: Number(p.pwmFreqHz ?? 5000),
+            pwmResolutionBits: Number(p.pwmResolutionBits ?? 8),
+            pwmSafeDuty: Number(p.pwmSafeDuty ?? 0),
+            ...(p.customName ? { customName: String(p.customName) } : {}),
+          }));
+        env.gpio.states = {};
+        for (const cfg of env.gpio.pins) {
+          env.gpio.states[cfg.pin] = {
+            rawLevel: false,
+            debouncedLevel: false,
+            logicalState: Boolean(cfg.safeDefault),
+            rawAnalog: 0,
+            filteredAnalog: 0,
+            outputLogical: Boolean(cfg.safeDefault),
+            pwmDuty: Number(cfg.pwmSafeDuty || 0),
+          };
+        }
+        await env.sd.mkdir('/esp32-cnc').catch(() => {});
+        await env.sd.writeText(
+          '/esp32-cnc/gpio.json',
+          JSON.stringify({ boardProfile: env.gpio.boardProfile, pins: env.gpio.pins }, null, 2),
+          { overwrite: true },
+        );
+        return json(res, 200, {
+          ok: true,
+          boardProfile: env.gpio.boardProfile,
+          boardPins: getBoardPins(env.gpio.boardProfile),
+          pins: env.gpio.pins.map((cfg) => ({ ...cfg, state: env.gpio.states[cfg.pin] })),
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/gpio/test') {
+        const body = await readJson(req);
+        const pinNum = Number(body.pin);
+        const cfg = env.gpio.pins.find((p) => p.pin === pinNum);
+        if (!cfg) {
+          return json(res, 404, { ok: false, error: 'GPIO pin is not configured' });
+        }
+        const st = env.gpio.states[pinNum];
+        if (body.action === 'simulate-input') {
+          if (cfg.mode === 'digital_input') {
+            const rawLevel = Boolean(body.rawLevel);
+            st.rawLevel = rawLevel;
+            st.debouncedLevel = rawLevel;
+            st.logicalState = cfg.activeLow ? !rawLevel : rawLevel;
+          } else if (cfg.mode === 'analog_input') {
+            const rawAnalog = Number(body.rawAnalog ?? 0);
+            st.rawAnalog = rawAnalog;
+            st.filteredAnalog = rawAnalog;
+            st.logicalState = rawAnalog > 2048;
+          } else {
+            return json(res, 400, { ok: false, error: 'Pin is not configured as input' });
+          }
+        } else {
+          if (cfg.mode !== 'digital_output' && cfg.mode !== 'pwm_output') {
+            return json(res, 400, { ok: false, error: 'Pin is not configured as output' });
+          }
+          const active = Boolean(body.active);
+          st.outputLogical = active;
+          st.logicalState = active;
+          if (cfg.mode === 'pwm_output') {
+            const maxDuty = (1 << (cfg.pwmResolutionBits || 8)) - 1;
+            const duty = Number(body.pwmDuty ?? 0);
+            st.pwmDuty = active ? Math.max(0, Math.min(maxDuty, duty)) : 0;
+          }
+        }
+        return json(res, 200, {
+          ok: true,
+          boardProfile: env.gpio.boardProfile,
+          boardPins: getBoardPins(env.gpio.boardProfile),
+          pins: env.gpio.pins.map((p) => ({ ...p, state: env.gpio.states[p.pin] })),
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/gpio/safe') {
+        for (const cfg of env.gpio.pins) {
+          if (cfg.mode === 'digital_output' || cfg.mode === 'pwm_output') {
+            const st = env.gpio.states[cfg.pin];
+            st.outputLogical = Boolean(cfg.safeDefault);
+            st.logicalState = Boolean(cfg.safeDefault);
+            st.pwmDuty = Number(cfg.pwmSafeDuty || 0);
+          }
+        }
+        return json(res, 200, {
+          ok: true,
+          boardProfile: env.gpio.boardProfile,
+          boardPins: getBoardPins(env.gpio.boardProfile),
+          pins: env.gpio.pins.map((p) => ({ ...p, state: env.gpio.states[p.pin] })),
+        });
       }
       if (req.method === 'GET' && pathname === '/api/jog/status') {
         const age = env.jog.lastUpdateAt ? Date.now() - env.jog.lastUpdateAt : 0;

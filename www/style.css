@@ -2137,3 +2137,55 @@ a[data-icon],
   border-color: var(--cnc-accent, #22d3ee);
   color: var(--cnc-accent, #22d3ee);
 }
+
+.gpio-checkbox-label {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+}
+
+.gpio-configured-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.gpio-pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 152, 180, 0.25);
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.gpio-pin-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.gpio-pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpio-state-pill {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 152, 180, 0.35);
+}
+
+.gpio-state-pill.is-active {
+  border-color: var(--cnc-accent, #22d3ee);
+  color: var(--cnc-accent, #22d3ee);
+}
