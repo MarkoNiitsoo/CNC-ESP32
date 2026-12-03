@@ -82,7 +82,7 @@ describe('single operator control lease', () => {
     expect(machineBar).not.toContain('STATE.operatorPanelOpen = true;\n    }\n    renderOperatorLock();');
     expect(styles).toContain('body.operator-read-only .machine-actions');
     expect(styles).toContain('body.operator-read-only .machine-jog-dock');
-    expect(styles).toMatch(/\.machine-operator-strip \{[\s\S]*position: static;/);
+    expect(styles).toMatch(/\.machine-operator-strip \{[\s\S]*display:\s*none\s*!important;/);
     expect(styles).toMatch(/\.machine-operator-strip button \{[\s\S]*min-height: 44px;/);
     expect(styles).not.toMatch(/body\.operator-read-only \.machine-actions,[\s\S]{0,100}pointer-events: none/);
   });

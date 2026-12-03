@@ -2265,7 +2265,10 @@
     if (panel) panel.hidden = !STATE.jogDockOpen;
     if (settings) settings.hidden = !STATE.jogSettingsOpen || !STATE.jogDockOpen;
     if (toggle) toggle.setAttribute('aria-expanded', String(STATE.jogSettingsOpen && STATE.jogDockOpen));
-    if (handle) handle.setAttribute('aria-expanded', String(STATE.jogDockOpen));
+    if (handle) {
+      handle.setAttribute('aria-expanded', String(STATE.jogDockOpen));
+      handle.classList.toggle('is-active', STATE.jogDockOpen);
+    }
     document.body.classList.toggle('machine-jog-dock-open', STATE.jogDockOpen);
     if (STATE.jogDockOpen) refreshMachineBounds();
   }
@@ -2273,25 +2276,30 @@
   function toggleJogDock(open = !STATE.jogDockOpen) {
     STATE.jogDockOpen = Boolean(open);
     if (!STATE.jogDockOpen) STATE.jogSettingsOpen = false;
+    else window.dispatchEvent(new CustomEvent('cnc-jog-dock-open'));
     syncJogDock();
   }
 
   function toggleJogSettings(open = !STATE.jogSettingsOpen) {
     STATE.jogSettingsOpen = Boolean(open);
-    if (STATE.jogSettingsOpen) STATE.jogDockOpen = true;
+    if (STATE.jogSettingsOpen) {
+      STATE.jogDockOpen = true;
+      window.dispatchEvent(new CustomEvent('cnc-jog-dock-open'));
+    }
     syncJogDock();
   }
 
   function renderPositionReadouts() {
     const machine = STATE.frame?.machine;
     const wcsTag = STATE.controller?.type === 'grbl' && STATE.frame?.activeWcs ? `${STATE.frame.activeWcs} ` : '';
-    const text = machine
+    const workText = `${wcsTag}X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
+    const drawerText = machine
       ? `M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)} | ${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`
       : `${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
-    ['mb-xyz', 'mb-drawer-xyz'].forEach((id) => {
-      const item = el(id);
-      if (item && item.textContent !== text) item.textContent = text;
-    });
+    const barEl = el('mb-xyz');
+    if (barEl && barEl.textContent !== workText) barEl.textContent = workText;
+    const drawerEl = el('mb-drawer-xyz');
+    if (drawerEl && drawerEl.textContent !== drawerText) drawerEl.textContent = drawerText;
   }
 
   function installCriticalHold(item, action) {
@@ -2450,9 +2458,11 @@
     const jogSettingsToggleEl = el('mb-jog-settings-toggle');
     const restoreZEl = el('mb-jog-restore-z');
     const machine = STATE.frame?.machine;
+    const wcsTag = STATE.controller?.type === 'grbl' && STATE.frame?.activeWcs ? `${STATE.frame.activeWcs} ` : '';
+    const workXyzText = `${wcsTag}X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
     const xyzText = machine
-      ? `M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)} | W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`
-      : `W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
+      ? `M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)} | ${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`
+      : `${wcsTag}W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}`;
     const feed = feedPercent();
     const entries = STATE.marlinLog?.entries || [];
     const lastEntry = entries.length ? entries[entries.length - 1] : null;
@@ -2472,13 +2482,7 @@
       mockBadgeEl.title = STATE.health?.modeLabel || 'DEV MOCK - NO REAL MACHINE';
     }
     if (progressEl) progressEl.textContent = ACTIVE_STATES.has(state) ? `${progress.toFixed(1)}%` : '';
-    if (xyzEl) {
-      if (machine) {
-        xyzEl.innerHTML = `<span class="mb-xyz-line">M X ${fmtAxis(machine.x)} Y ${fmtAxis(machine.y)} Z ${fmtAxis(machine.z)}</span><span class="mb-xyz-sep"> | </span><span class="mb-xyz-line">W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}</span>`;
-      } else {
-        xyzEl.innerHTML = `<span class="mb-xyz-line">W X ${fmtAxis(STATE.position.x)} Y ${fmtAxis(STATE.position.y)} Z ${fmtAxis(STATE.position.z)}</span>`;
-      }
-    }
+    if (xyzEl && xyzEl.textContent !== workXyzText) xyzEl.textContent = workXyzText;
     if (drawerXyzEl) drawerXyzEl.textContent = xyzText;
     if (feedEl) {
       feedEl.textContent = `${feed}%`;
@@ -2521,6 +2525,7 @@
           : 'Pause';
     [pauseResumeEl].forEach((item) => {
       if (!item) return;
+      item.hidden = !(ACTIVE_STATES.has(state) || recoveryRequired);
       const label = item.querySelector('.machine-button-label');
       if (label && label.textContent !== pauseLabel) label.textContent = pauseLabel;
       item.setAttribute('aria-label', `${pauseLabel} job`);
@@ -2853,6 +2858,9 @@
     document.addEventListener('click', interceptReadOnlyMachineControl, true);
     button('mb-close', () => toggleDrawer(false));
     button('machine-drawer-overlay', () => toggleDrawer(false));
+    window.addEventListener('cnc-workbench-drawer-open', () => {
+      if (STATE.jogDockOpen) toggleJogDock(false);
+    });
     button('mb-jog-dock-toggle', () => toggleJogDock());
     button('mb-jog-settings-toggle', () => {
       if (!STATE.jogDockOpen) {

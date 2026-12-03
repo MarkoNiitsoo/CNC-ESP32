@@ -280,11 +280,11 @@ export function reduceWorkbenchState(state, action = {}) {
       break;
     case 'open-left':
       next.leftDrawer = 'open';
-      if (next.layoutMode === 'edge') next.rightDrawer = 'closed';
+      next.rightDrawer = 'closed';
       break;
     case 'open-right':
       next.rightDrawer = 'open';
-      if (next.layoutMode === 'edge') next.leftDrawer = 'closed';
+      next.leftDrawer = 'closed';
       break;
     case 'close-left':
       next.leftDrawer = 'closed';

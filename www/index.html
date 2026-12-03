@@ -22,27 +22,28 @@
 
       <section id="files-view" class="view-section active" data-view="files">
         <section class="panel">
-          <h2>Files / Job Launcher</h2>
-          <p id="sd-status">Checking SD card...</p>
-          <p class="form-hint">Tap a file to open the job preview. Hold or right-click a card for actions; cutting never starts from the file row.</p>
-          <div class="file-toolbar">
+          <div class="files-top-bar">
+            <button id="upload-trigger" type="button" class="primary-action">+ Upload</button>
             <button id="refresh-files" type="button">Refresh</button>
-            <a class="maintenance-link" href="/files">Full File Manager</a>
+            <a class="maintenance-link" href="/files">Manager</a>
           </div>
-        </section>
-
-        <section class="panel">
-          <form id="upload-form">
+          <p id="sd-status" class="form-hint">Checking SD card...</p>
+          <form id="upload-form" hidden>
             <label for="upload-file">Upload G-code</label>
             <input id="upload-file" name="file" type="file">
             <button type="submit">Upload to /gcode</button>
+            <div id="upload-preview" class="upload-preview" hidden></div>
+            <p class="form-hint">The browser parses the selected file before upload. Estimate is approximate; feed override changes movement speed only.</p>
           </form>
-          <div id="upload-preview" class="upload-preview" hidden></div>
-          <p class="form-hint">The browser parses the selected file before upload. Estimate is approximate. Feed override changes movement speed only; it does not change router RPM.</p>
         </section>
 
         <section class="panel">
-          <h2>G-code Files</h2>
+          <div class="panel-title-row">
+            <div>
+              <h2>G-code Files</h2>
+              <p class="form-hint">Tap a file to open the job preview. Hold or right-click a card for actions.</p>
+            </div>
+          </div>
           <div id="launcher-list" class="file-list compact-file-list"></div>
         </section>
       </section>
@@ -53,7 +54,7 @@
       </section>
 
       <section id="settings-view" class="view-section" data-view="settings">
-        <details class="settings-group" data-settings-group="machine" open>
+        <details class="settings-group" data-settings-group="machine">
           <summary>Machine &amp; Connection</summary>
           <div class="settings-group-body">
         <section class="panel device-settings-panel">

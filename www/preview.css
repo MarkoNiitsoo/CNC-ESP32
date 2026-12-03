@@ -913,16 +913,25 @@ body.workbench-page {
 
 .workbench-topbar {
   position: absolute;
-  inset: 0 0 auto;
+  inset: 8px 8px auto auto;
   z-index: 35;
-  min-height: 50px;
+  min-height: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
-  border-bottom: 1px solid rgba(159, 177, 191, 0.18);
-  background: var(--workbench-glass-top);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.workbench-topbar > * {
+  pointer-events: auto;
+}
+
+.workbench-topbar [hidden] {
+  display: none !important;
 }
 
 .workbench-topbar .icon-button,
@@ -1014,7 +1023,7 @@ body.workbench-page {
 
 .preview-stage {
   position: absolute;
-  inset: 50px 0 0;
+  inset: 0;
   z-index: 1;
   min-height: 0;
   padding: 0;
@@ -1044,19 +1053,24 @@ body.workbench-page {
   position: absolute;
   z-index: 3;
   pointer-events: none;
-  padding: 7px 9px;
+  padding: 5px 9px;
   border: 1px solid rgba(159, 177, 191, 0.18);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--cnc-panel-strong) 66%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cnc-panel-strong) 62%, transparent);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .canvas-job-label {
-  top: 12px;
-  left: 12px;
-  max-width: min(72vw, 520px);
+  top: 8px;
+  left: 8px;
+  max-width: min(calc(100% - 135px), 420px);
   display: grid;
-  gap: 2px;
+  gap: 1px;
+}
+
+.canvas-job-label strong {
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
 }
 
 .canvas-job-label span {
@@ -1064,45 +1078,78 @@ body.workbench-page {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
 }
 
 .workbench-scrim {
   position: absolute;
-  inset: 50px 0 0;
+  inset: 0;
   z-index: 20;
   background: rgba(0, 0, 0, 0.16);
 }
 
 .workbench-drawer {
-  position: absolute;
-  top: 50px;
-  bottom: calc(122px + env(safe-area-inset-bottom));
-  z-index: 30;
-  width: min(82vw, 390px);
+  position: fixed;
+  top: calc(var(--machine-bar-height, 58px) + 52px);
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  left: auto;
+  right: 30px;
+  z-index: 115;
+  width: min(calc(100vw - 38px), 370px);
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   border: 1px solid color-mix(in srgb, var(--cnc-accent) 36%, rgba(159, 177, 191, 0.28));
+  border-radius: 14px;
   background: var(--workbench-glass-panel);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.46);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  transform: translateX(calc(100% + 44px));
   transition: transform 180ms ease;
-}
-
-.workbench-drawer-left {
-  left: 0;
-  border-left: 0;
-  transform: translateX(-102%);
-}
-
-.workbench-drawer-right {
-  right: 0;
-  border-right: 0;
-  transform: translateX(102%);
 }
 
 .workbench-drawer.open {
   transform: translateX(0);
+}
+
+.workbench-drawer-view {
+  top: auto;
+  bottom: calc(70px + env(safe-area-inset-bottom));
+  right: 30px;
+  width: min(calc(100vw - 38px), 290px);
+  grid-template-rows: auto auto;
+}
+
+.workbench-drawer-view[hidden] {
+  display: none;
+}
+
+.view-drawer-body {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+}
+
+.workspace-view-toggle {
+  width: 100%;
+  min-height: 44px;
+  font-weight: 800;
+}
+
+.workspace-view-toggle.active {
+  border-color: color-mix(in srgb, var(--cnc-accent) 78%, white 10%);
+  background: color-mix(in srgb, var(--cnc-accent) 76%, transparent);
+}
+
+.view-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.view-drawer-grid button {
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
 }
 
 .drawer-titlebar {
@@ -1175,83 +1222,77 @@ body.workbench-page {
   border-top: 1px solid rgba(159, 177, 191, 0.16);
 }
 
-.edge-handle {
-  position: absolute;
-  top: 46%;
-  z-index: 12;
+/* Unified Right-Edge 4-Tab Rail (bottom-up: View, Jog, Prepare, Geometry) */
+.edge-handle,
+.canvas-tools-toggle {
+  position: fixed;
+  top: auto;
+  left: auto;
+  right: 0;
+  z-index: 125;
   width: 28px;
-  min-height: 74px;
-  padding: 4px;
-  border-radius: 0 6px 6px 0;
+  height: 68px;
+  min-height: 68px;
+  padding: 4px 2px;
+  border-radius: 8px 0 0 8px;
   background: color-mix(in srgb, var(--cnc-accent) 68%, transparent);
   color: #fff;
   writing-mode: vertical-rl;
   font-size: 0.66rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
 }
 
-.edge-handle-left {
-  left: 0;
+.edge-handle.is-active,
+.machine-jog-handle.is-active,
+.canvas-tools-toggle.is-active {
+  background: var(--cnc-accent);
+  box-shadow: -2px 0 12px rgba(0, 0, 0, 0.45);
+}
+
+.edge-handle-view {
+  bottom: calc(70px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page .machine-jog-dock {
+  bottom: calc(70px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page .machine-jog-handle {
+  bottom: 72px;
+  height: 68px;
+  min-height: 68px;
+  border-radius: 8px 0 0 8px;
+}
+
+body.workbench-page .machine-jog-dock-panel {
+  right: 30px;
+  bottom: 0;
 }
 
 .edge-handle-right {
-  right: 0;
-  border-radius: 6px 0 0 6px;
+  bottom: calc(214px + env(safe-area-inset-bottom));
+}
+
+.edge-handle-left {
+  bottom: calc(286px + env(safe-area-inset-bottom));
 }
 
 .canvas-toolbar {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 25;
-  min-height: 64px;
-  display: grid;
-  gap: 5px;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(159, 177, 191, 0.22);
-  background: color-mix(in srgb, var(--cnc-panel-strong) 78%, transparent);
-}
-
-.canvas-toolbar-main {
-  display: flex;
-  gap: 5px;
-  overflow-x: auto;
-}
-
-.canvas-toolbar button {
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 7px 10px;
-  background: color-mix(in srgb, #18232d 74%, transparent);
-  font-size: 0.75rem;
-}
-
-.canvas-view-toggle {
-  flex: 0 0 auto;
-  display: flex;
-  padding: 2px;
-  border: 1px solid rgba(159, 177, 191, 0.24);
-  border-radius: 7px;
-  background: rgba(8, 16, 21, 0.55);
-}
-
-.canvas-view-toggle button {
-  min-width: 44px;
-  min-height: 44px;
-  padding-inline: 9px;
-  border-color: transparent;
+  position: static;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
   background: transparent;
-}
-
-.canvas-view-toggle button.active {
-  border-color: color-mix(in srgb, var(--cnc-accent) 78%, white 10%);
-  background: color-mix(in srgb, var(--cnc-accent) 76%, transparent);
-  box-shadow: 0 0 0 1px rgba(98, 176, 255, 0.16) inset;
 }
 
 .canvas-layer-toggles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  padding: 5px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 0;
 }
 
 .canvas-layer-toggles[hidden] {
@@ -1259,15 +1300,15 @@ body.workbench-page {
 }
 
 .canvas-layer-toggles label {
-  min-height: 36px;
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid rgba(159, 177, 191, 0.18);
-  border-radius: 5px;
+  border-radius: 7px;
   background: color-mix(in srgb, #14202a 72%, transparent);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
 }
 
 .hold-to-confirm {
@@ -1289,9 +1330,9 @@ body.workbench-page {
   .workbench-topbar .icon-button,
   .workbench-chip,
   .workbench-overflow summary {
-    min-height: 34px;
-    padding-inline: 7px;
-    font-size: 0.66rem;
+    min-height: 36px;
+    padding-inline: 8px;
+    font-size: 0.68rem;
   }
 
   #open-readiness-drawer {
@@ -1301,36 +1342,25 @@ body.workbench-page {
   .workbench-connection {
     display: none;
   }
-
-  .canvas-job-label {
-    max-width: 58vw;
-  }
-
 }
 
 @media (min-width: 681px) {
   .workbench-drawer {
-    width: min(44vw, 430px);
+    width: min(44vw, 410px);
   }
 
-  .edge-handle {
-    min-height: 86px;
+  .workbench-drawer-view {
+    width: 300px;
   }
 }
 
 @media (min-width: 1101px) {
   .workbench-drawer {
-    width: 420px;
+    width: 410px;
   }
 
-  .canvas-toolbar {
-    left: 50%;
-    right: auto;
-    width: min(760px, calc(100% - 40px));
-    transform: translateX(-50%);
-    border: 1px solid rgba(159, 177, 191, 0.22);
-    border-bottom: 0;
-    border-radius: 8px 8px 0 0;
+  .workbench-drawer-view {
+    width: 300px;
   }
 }
 
@@ -1597,38 +1627,9 @@ body.workbench-page {
   }
 }
 
-.workbench-page .canvas-toolbar {
-  inset: auto auto calc(64px + env(safe-area-inset-bottom)) 10px;
-  width: auto;
-  max-width: calc(100% - 46px);
-  min-height: 0;
-  padding: 4px 6px;
-  border: 1px solid rgba(159, 177, 191, 0.24);
-  border-radius: 12px;
-  transform: none;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
-}
-
-.workbench-page .canvas-toolbar-main {
-  flex-wrap: wrap;
-  overflow-x: visible;
-  align-items: center;
-}
-
-.canvas-toolbar-extra {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.canvas-toolbar-extra[hidden] {
-  display: none;
-}
-
 .canvas-tools-toggle.active {
-  border-color: color-mix(in srgb, var(--cnc-accent) 78%, white 10%);
-  background: color-mix(in srgb, var(--cnc-accent) 42%, transparent);
+  background: var(--cnc-accent);
+  box-shadow: -2px 0 12px rgba(0, 0, 0, 0.45);
 }
 .wc-badges {
   display: flex;

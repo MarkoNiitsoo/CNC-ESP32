@@ -392,10 +392,13 @@ function renderWorkbenchStatus() {
     jobStatus: jobRunStatus || {},
   });
   if (workbenchConnectionEl) {
+    workbenchConnectionEl.hidden = Boolean(jobStatusHealthy);
     workbenchConnectionEl.textContent = jobStatusHealthy ? 'ONLINE' : 'OFFLINE';
     workbenchConnectionEl.className = `workbench-chip ${jobStatusHealthy ? 'ok' : 'fail'}`;
   }
   if (workbenchActiveRunEl) {
+    const isOriginal = status.activeRun.label === 'ORIGINAL';
+    workbenchActiveRunEl.hidden = isOriginal;
     workbenchActiveRunEl.textContent = status.activeRun.label;
     workbenchActiveRunEl.title = status.activeRunPath || '';
     workbenchActiveRunEl.className = `workbench-chip ${workbenchChipClass(status.activeRun.level)}`;
@@ -6865,15 +6868,10 @@ function draw() {
   if (workflow?.frame.mode === 'manual-unhomed') canvasWarnings.push('UNHOMED POSITION');
   if (workflow?.verification.type === 'skipped') canvasWarnings.push('PHYSICAL CHECK SKIPPED');
   if (canvasWarnings.length) {
-    const toolbarRect = document.getElementById('canvas-toolbar')?.getBoundingClientRect();
     const navRect = document.querySelector('.bottom-nav')?.getBoundingClientRect();
-    const bottomObstacleTop = Math.min(
-      toolbarRect && toolbarRect.height > 0 ? toolbarRect.top : Infinity,
-      navRect && navRect.height > 0 ? navRect.top : Infinity,
-    );
-    const safeBottomY = Number.isFinite(bottomObstacleTop)
-      ? Math.min(h - 38, Math.max(12, Math.floor(bottomObstacleTop - rect.top) - 34))
-      : Math.max(12, h - 140);
+    const safeBottomY = navRect && navRect.height > 0
+      ? Math.min(h - 38, Math.max(12, Math.floor(navRect.top - rect.top) - 34))
+      : Math.max(12, h - 96);
     ctx.save();
     ctx.font = '700 11px system-ui, sans-serif';
     const label = canvasWarnings.join(' · ');

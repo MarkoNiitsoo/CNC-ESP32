@@ -93,12 +93,16 @@ select option {
 
 .machine-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
-  padding: 7px 10px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--cnc-panel-strong) 78%, transparent);
+}
+
+body:not(.workbench-page) .machine-bar {
+  background: var(--cnc-bg, #080d10);
 }
 
 .machine-live-message {
@@ -133,9 +137,9 @@ select option {
   min-height: 44px;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
   background: #101821;
   text-align: left;
@@ -163,20 +167,27 @@ select option {
 #mb-xyz {
   min-width: 0;
   color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.78rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .machine-actions {
-  display: grid;
-  grid-template-columns: repeat(2, auto);
+  display: flex;
+  align-items: center;
   gap: 5px;
 }
 
 .machine-actions button {
-  min-height: 48px;
-  padding: 9px 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.machine-actions button[hidden] {
+  display: none;
 }
 
 .machine-warn,
@@ -607,8 +618,7 @@ button.machine-danger-dark {
 }
 
 .machine-operator-strip {
-  position: static;
-  max-width: 170px;
+  display: none !important;
 }
 
 .machine-operator-strip button {
@@ -1548,6 +1558,22 @@ pre {
   justify-content: start;
 }
 
+.files-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.files-top-bar #upload-trigger {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+#upload-form[hidden] {
+  display: none;
+}
+
 .file-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -1990,38 +2016,12 @@ pre {
     padding: 12px;
   }
 
-  .machine-bar {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
   .machine-state {
-    grid-column: 1 / -1;
     grid-template-columns: auto auto minmax(0, 1fr) auto;
   }
 
-  .machine-operator-strip {
-    grid-column: 1;
-    max-width: 132px;
-  }
-
-  .machine-actions {
-    grid-column: 2;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   #mb-xyz {
-    display: grid;
-    gap: 1px;
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     font-size: 0.72rem;
-    line-height: 1.25;
-  }
-
-  .mb-xyz-sep {
-    display: none;
   }
 
   .machine-drawer-grid {

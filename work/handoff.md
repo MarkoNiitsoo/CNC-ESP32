@@ -1,4 +1,12 @@
 # Handoff
+## 2026-12-03 - Minimalist Single-Thumb Mobile HUD & 4-Tab Right-Edge Drawer Rail
+
+- `www/machine-bar.js`, `www/style.css`, `www/skins/aurora-glass/theme.css`, `www/index.html`, `www/app.js`, `www/preview.html`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-ui.js`, `www/lib/workbench-controller.js`:
+  - 1-row `57px` machine bar (Work XYZ only, `Pause` hidden in `IDLE`, `○ open` hidden, opaque non-Workbench topbar and opaque modal dialogs in all skins).
+  - Full-bleed Workbench canvas with conditional corner status pills and a unified right-edge 4-tab bottom-up rail (`View`, `Jog`, `Prepare`, `Geometry`) with mutually exclusive translucent drawers and a single 2-state `2D View`/`3D View` toggle inside `View`.
+  - Files-first `#files` with 1-tap `+ Upload` bar, and all 4 `#settings-view` accordions collapsed initially (`258px`).
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**; `390×844` mobile audit (`default` + `aurora-glass`) **PASSED**.
+
 ## 2026-12-03 - Mobile HUD Polish & `oem-brand` Test Isolation
 
 - `www/index.html`, `www/app.js`, `www/machine-bar.js`, `www/preview.js`, `www/lib/workbench-controller.js`, `www/style.css`, `www/preview.css`, `test/firmware/operator-lock.test.mjs`, `test/mock/oem-brand.test.mjs`:

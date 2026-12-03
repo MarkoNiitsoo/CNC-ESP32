@@ -1,4 +1,13 @@
 # Progress
+## 2026-12-03 - Minimalist Single-Thumb Mobile HUD & 4-Tab Right-Edge Drawer Rail
+
+- Streamlined top bar, dialogs, and navigation across `www/machine-bar.js`, `www/style.css`, `www/skins/aurora-glass/theme.css`, `www/index.html`, `www/app.js`, `www/preview.html`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-ui.js`, `www/lib/workbench-controller.js`:
+  - **1-Row Machine Bar (`57px`)**: `#mb-xyz` shows Work Position only (`X Y Z`), `#mb-pause` hides while `IDLE`, `.machine-operator-strip` (`○ open`) is hidden (PIN dialog opens automatically when locked machine operation is attempted or from Settings), and non-Workbench `.machine-bar` + modal dialogs (`.machine-operator-panel`, `.cnc-license-dialog`, `.zero-history-dialog`) use solid opaque backgrounds in both `default` and `aurora-glass`.
+  - **Right-Edge 4-Tab Mutually Exclusive Rail (bottom-up: `View`, `Jog`, `Prepare`, `Geometry`)**: Full-bleed Workbench canvas (`inset: 0`), floating topbar hides `ONLINE` and `ORIGINAL` when nominal, single 2-state `#workspace-view-toggle` (`2D View` / `3D View`) moved inside the translucent `View` drawer, and opening any of the 4 right-sliding translucent drawers automatically closes the others.
+  - **`#files` & `#settings`**: Moved `#launcher-list` to the top with a 1-row `.files-top-bar` (`+ Upload` / `Refresh` / `Manager`) and `#upload-form` hidden until a file is selected; collapsed all 4 `#settings-view` accordions by default (`#settings-view` `258px` tall).
+- Updated `test/firmware/operator-lock.test.mjs` and `test/ui/workbench-ui.test.mjs`.
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**, and `390×844` mobile browser audit across both `default` and `aurora-glass` skins **PASSED** (`0` console/HTTP errors, `0px` horizontal overflow).
+
 ## 2026-12-03 - Mobile HUD Polish (Translucent Overlays, Touch Targets, Settings Grouping) & `oem-brand` Test Isolation
 
 - Preserved the mobile translucent HUD design (live canvas visible beneath drawers and Jog Dock with zero `backdrop-filter: blur`) while fixing control-on-control collisions, overflows, and touch targets:

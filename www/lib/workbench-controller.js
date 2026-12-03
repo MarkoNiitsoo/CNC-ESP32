@@ -73,6 +73,12 @@ export function installWorkbench(options = {}) {
   const rightDrawer = byId('readiness-drawer');
   const scrim = byId('workbench-scrim');
   const layerPanel = byId('canvas-layers');
+  const leftHandle = byId('left-edge-handle');
+  const rightHandle = byId('right-edge-handle');
+  const canvasToolsBtn = byId('toggle-canvas-tools');
+  const canvasToolsExtra = byId('canvas-toolbar-extra');
+  const viewToggleBtn = byId('workspace-view-toggle');
+  let viewDrawerOpen = false;
 
   function syncMachineBarHeight() {
     const height = Math.ceil(document.querySelector('.machine-shell')?.getBoundingClientRect().height || 58);
@@ -101,15 +107,35 @@ export function installWorkbench(options = {}) {
   }
 
   function renderState() {
-    leftDrawer?.classList.toggle('open', state.leftDrawer === 'open');
-    rightDrawer?.classList.toggle('open', state.rightDrawer === 'open');
-    leftDrawer?.setAttribute('aria-hidden', String(state.leftDrawer !== 'open'));
-    rightDrawer?.setAttribute('aria-hidden', String(state.rightDrawer !== 'open'));
-    if (scrim) scrim.hidden = state.leftDrawer !== 'open' && state.rightDrawer !== 'open';
-    if (layerPanel) layerPanel.hidden = state.bottomDrawer !== 'expanded';
+    const leftOpen = state.leftDrawer === 'open';
+    const rightOpen = state.rightDrawer === 'open';
+    leftDrawer?.classList.toggle('open', leftOpen);
+    rightDrawer?.classList.toggle('open', rightOpen);
+    leftDrawer?.setAttribute('aria-hidden', String(!leftOpen));
+    rightDrawer?.setAttribute('aria-hidden', String(!rightOpen));
+    if (canvasToolsExtra) {
+      canvasToolsExtra.hidden = !viewDrawerOpen;
+      canvasToolsExtra.classList.toggle('open', viewDrawerOpen);
+      canvasToolsExtra.setAttribute('aria-hidden', String(!viewDrawerOpen));
+    }
+    leftHandle?.classList.toggle('is-active', leftOpen);
+    leftHandle?.setAttribute('aria-expanded', String(leftOpen));
+    rightHandle?.classList.toggle('is-active', rightOpen);
+    rightHandle?.setAttribute('aria-expanded', String(rightOpen));
+    canvasToolsBtn?.classList.toggle('active', viewDrawerOpen);
+    canvasToolsBtn?.classList.toggle('is-active', viewDrawerOpen);
+    canvasToolsBtn?.setAttribute('aria-expanded', String(viewDrawerOpen));
+    if (scrim) scrim.hidden = !leftOpen && !rightOpen && !viewDrawerOpen;
+    if (layerPanel) layerPanel.hidden = !viewDrawerOpen || state.bottomDrawer !== 'expanded';
     canvas?.classList.toggle('select-mode', state.interactionMode === 'select');
     const modeButton = byId('canvas-mode');
     if (modeButton) modeButton.textContent = state.interactionMode === 'pan' ? 'Pan' : 'Select';
+    if (viewToggleBtn) {
+      const is3d = view.projection === '3d';
+      viewToggleBtn.textContent = is3d ? '3D View' : '2D View';
+      viewToggleBtn.setAttribute('aria-pressed', String(is3d));
+      viewToggleBtn.classList.toggle('active', is3d);
+    }
     document.querySelectorAll('[data-workspace-view]').forEach((button) => {
       const active = button.dataset.workspaceView === view.projection;
       button.classList.toggle('active', active);
@@ -128,10 +154,13 @@ export function installWorkbench(options = {}) {
   }
 
   function openDrawer(side) {
+    viewDrawerOpen = false;
+    window.dispatchEvent(new CustomEvent('cnc-workbench-drawer-open'));
     dispatch({ type: side === 'right' ? 'open-right' : 'open-left' });
   }
 
   function closeDrawers() {
+    viewDrawerOpen = false;
     dispatch({ type: 'close-drawers' });
   }
 
@@ -285,14 +314,25 @@ export function installWorkbench(options = {}) {
   }
 
   byId('open-tools-drawer')?.addEventListener('click', () => openTabDrawer('preview', 'left'));
-  byId('left-edge-handle')?.addEventListener('click', () => openTabDrawer('preview', 'left'));
+  leftHandle?.addEventListener('click', () => {
+    if (state.leftDrawer === 'open') dispatch({ type: 'close-left' });
+    else openTabDrawer('preview', 'left');
+  });
   byId('close-tools-drawer')?.addEventListener('click', () => dispatch({ type: 'close-left' }));
   byId('open-readiness-drawer')?.addEventListener('click', () => openTabDrawer('preflight', 'right'));
-  byId('right-edge-handle')?.addEventListener('click', () => openTabDrawer('preflight', 'right'));
+  rightHandle?.addEventListener('click', () => {
+    if (state.rightDrawer === 'open') dispatch({ type: 'close-right' });
+    else openTabDrawer('preflight', 'right');
+  });
   byId('close-readiness-drawer')?.addEventListener('click', () => dispatch({ type: 'close-right' }));
+  byId('close-view-drawer')?.addEventListener('click', () => {
+    viewDrawerOpen = false;
+    renderState();
+  });
   scrim?.addEventListener('click', closeDrawers);
+  window.addEventListener('cnc-jog-dock-open', () => closeDrawers());
 
-  function installDrawerSwipe(drawer, side) {
+  function installDrawerSwipe(drawer, onClose) {
     let startX = null;
     drawer?.addEventListener('pointerdown', (event) => {
       startX = event.clientX;
@@ -300,27 +340,32 @@ export function installWorkbench(options = {}) {
     drawer?.addEventListener('pointerup', (event) => {
       if (startX === null) return;
       const distance = event.clientX - startX;
-      if ((side === 'left' && distance < -60) || (side === 'right' && distance > 60)) {
-        dispatch({ type: side === 'left' ? 'close-left' : 'close-right' });
-      }
+      if (distance > 60) onClose();
       startX = null;
     });
     drawer?.addEventListener('pointercancel', () => { startX = null; });
   }
 
-  installDrawerSwipe(leftDrawer, 'left');
-  installDrawerSwipe(rightDrawer, 'right');
-  const canvasToolsBtn = byId('toggle-canvas-tools');
-  const canvasToolsExtra = byId('canvas-toolbar-extra');
+  installDrawerSwipe(leftDrawer, () => dispatch({ type: 'close-left' }));
+  installDrawerSwipe(rightDrawer, () => dispatch({ type: 'close-right' }));
+  installDrawerSwipe(canvasToolsExtra, () => {
+    viewDrawerOpen = false;
+    renderState();
+  });
   canvasToolsBtn?.addEventListener('click', () => {
     if (!canvasToolsExtra) return;
-    const nextHidden = !canvasToolsExtra.hidden;
-    canvasToolsExtra.hidden = nextHidden;
-    canvasToolsBtn.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
-    canvasToolsBtn.classList.toggle('active', !nextHidden);
-    if (nextHidden && byId('canvas-layers') && !byId('canvas-layers').hidden) {
-      dispatch({ type: 'toggle-bottom' });
+    const nextOpen = !viewDrawerOpen;
+    if (nextOpen) {
+      window.dispatchEvent(new CustomEvent('cnc-workbench-drawer-open'));
+      viewDrawerOpen = true;
+      dispatch({ type: 'close-drawers' });
+    } else {
+      viewDrawerOpen = false;
+      renderState();
     }
+  });
+  viewToggleBtn?.addEventListener('click', () => {
+    setProjection(view.projection === '3d' ? '2d' : '3d');
   });
   byId('toggle-layers')?.addEventListener('click', () => dispatch({ type: 'toggle-bottom' }));
   byId('canvas-mode')?.addEventListener('click', () => dispatch({

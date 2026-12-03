@@ -282,10 +282,9 @@ describe('canvas workbench control policy', () => {
   });
 
   it('exposes an accessible persistent 2D/3D workspace toggle', () => {
-    expect(previewHtml).toContain('data-workspace-view="2d"');
-    expect(previewHtml).toContain('data-workspace-view="3d"');
+    expect(previewHtml).toContain('id="workspace-view-toggle"');
     expect(previewHtml).toContain('aria-label="Workspace view"');
-    expect(controllerSource).toContain("button.setAttribute('aria-pressed', String(active))");
+    expect(controllerSource).toContain("viewToggleBtn.setAttribute('aria-pressed', String(is3d))");
 
     const values = new Map([[VIEW_MODE_STORAGE_KEY, '3d']]);
     const storage = {

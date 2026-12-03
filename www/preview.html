@@ -112,29 +112,32 @@
       </aside>
 
       <section id="canvas-toolbar" class="canvas-toolbar" aria-label="Canvas controls">
-        <div class="canvas-toolbar-main">
-          <div class="canvas-view-toggle" role="group" aria-label="Workspace view">
-            <button type="button" class="active" data-workspace-view="2d" aria-pressed="true">2D</button>
-            <button type="button" data-workspace-view="3d" aria-pressed="false">3D</button>
+        <button id="toggle-canvas-tools" type="button" class="edge-handle edge-handle-view canvas-tools-toggle" aria-expanded="false" aria-controls="canvas-toolbar-extra" aria-label="Open view tools">View</button>
+        <aside id="canvas-toolbar-extra" class="workbench-drawer workbench-drawer-view canvas-toolbar-extra" aria-label="View controls" aria-hidden="true" hidden>
+          <header class="drawer-titlebar">
+            <div><span class="eyebrow">Canvas</span><h2>View</h2></div>
+            <button id="close-view-drawer" class="icon-button" type="button" aria-label="Close view">Close</button>
+          </header>
+          <div class="view-drawer-body">
+            <button id="workspace-view-toggle" type="button" class="workspace-view-toggle" aria-label="Workspace view" aria-pressed="false" data-workspace-view-toggle>2D View</button>
+            <div class="view-drawer-grid">
+              <button type="button" data-fit-view="job" data-icon="fitJob">Fit Job</button>
+              <button type="button" data-fit-view="table" data-icon="fitTable">Fit Table</button>
+              <button type="button" data-fit-view="active" data-icon="fitWorkArea">Fit Active</button>
+              <button type="button" data-fit-view="zero" data-icon="zero">Fit Zero</button>
+              <button type="button" data-canvas-zoom="out" aria-label="Zoom out" title="Zoom out" data-icon="zoomOut">−</button>
+              <button type="button" data-canvas-zoom="in" aria-label="Zoom in" title="Zoom in" data-icon="zoomIn">+</button>
+              <button id="canvas-mode" type="button" data-icon="pan">Pan</button>
+              <button id="toggle-layers" type="button" data-icon="bounds">Layers</button>
+            </div>
+            <div id="canvas-layers" class="canvas-layer-toggles" hidden>
+              <label><input type="checkbox" data-canvas-layer="bounds" checked> Bounds</label>
+              <label><input type="checkbox" data-canvas-layer="zero" checked> Zero</label>
+              <label><input type="checkbox" data-canvas-layer="travel" checked> Travel</label>
+              <label><input type="checkbox" data-canvas-layer="table" checked> Table</label>
+            </div>
           </div>
-          <button id="toggle-canvas-tools" type="button" class="canvas-tools-toggle" aria-expanded="false" aria-controls="canvas-toolbar-extra" data-icon="menu">View</button>
-          <div id="canvas-toolbar-extra" class="canvas-toolbar-extra" hidden>
-            <button type="button" data-fit-view="job" data-icon="fitJob">Fit Job</button>
-            <button type="button" data-fit-view="table" data-icon="fitTable">Fit Table</button>
-            <button type="button" data-fit-view="active" data-icon="fitWorkArea">Fit Active</button>
-            <button type="button" data-fit-view="zero" data-icon="zero">Fit Zero</button>
-            <button type="button" data-canvas-zoom="out" aria-label="Zoom out" title="Zoom out" data-icon="zoomOut">−</button>
-            <button type="button" data-canvas-zoom="in" aria-label="Zoom in" title="Zoom in" data-icon="zoomIn">+</button>
-            <button id="canvas-mode" type="button" data-icon="pan">Pan</button>
-            <button id="toggle-layers" type="button" data-icon="bounds">Layers</button>
-          </div>
-        </div>
-        <div id="canvas-layers" class="canvas-layer-toggles" hidden>
-          <label><input type="checkbox" data-canvas-layer="bounds" checked> Bounds</label>
-          <label><input type="checkbox" data-canvas-layer="zero" checked> Zero</label>
-          <label><input type="checkbox" data-canvas-layer="travel" checked> Travel</label>
-          <label><input type="checkbox" data-canvas-layer="table" checked> Table</label>
-        </div>
+        </aside>
       </section>
 
       <section class="panel preview-stats preview-tab-panel active" data-preview-tab="preview">

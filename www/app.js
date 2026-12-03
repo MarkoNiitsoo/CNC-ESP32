@@ -3,6 +3,7 @@ const pageTitle = document.querySelector('#page-title');
 const clearCurrentJobButton = document.querySelector('#clear-current-job');
 const launcherList = document.querySelector('#launcher-list');
 const refreshFilesButton = document.querySelector('#refresh-files');
+const uploadTriggerButton = document.querySelector('#upload-trigger');
 const uploadForm = document.querySelector('#upload-form');
 const uploadFile = document.querySelector('#upload-file');
 const uploadPreviewEl = document.querySelector('#upload-preview');
@@ -1391,6 +1392,7 @@ async function uploadGcode(event) {
     }
   }
   uploadForm.reset();
+  uploadForm.hidden = true;
   uploadAnalysisToken += 1;
   if (uploadPreviewEl) uploadPreviewEl.hidden = true;
   pendingUploadPreview = null;
@@ -1448,8 +1450,10 @@ window.addEventListener('cnc-selected-job-changed', (event) => {
   ensureJobViewData().catch(() => {});
 });
 refreshFilesButton?.addEventListener('click', () => loadFiles());
+uploadTriggerButton?.addEventListener('click', () => uploadFile?.click());
 uploadForm?.addEventListener('submit', uploadGcode);
 uploadFile?.addEventListener('change', () => {
+  if (uploadForm) uploadForm.hidden = !uploadFile?.files?.length;
   analyzeSelectedUploadFile().catch((err) => {
     if (uploadPreviewEl) {
       uploadPreviewEl.hidden = false;

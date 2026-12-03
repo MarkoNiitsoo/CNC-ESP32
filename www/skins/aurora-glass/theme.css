@@ -43,7 +43,6 @@ body {
 .machine-drawer-head,
 .machine-drawer-card,
 .machine-config-group,
-.machine-operator-panel,
 .machine-jog-dock-settings,
 .status-header,
 .topbar,
@@ -52,6 +51,15 @@ body {
   background: var(--glass-bg) !important;
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
+  border-radius: 16px !important;
+}
+
+.machine-operator-panel,
+.cnc-license-dialog,
+.zero-history-dialog {
+  background: #101729 !important;
+  border: 1px solid rgba(148, 163, 184, 0.36) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72) !important;
   border-radius: 16px !important;
 }
 
@@ -74,7 +82,11 @@ body {
   border: 0 !important;
   border-bottom: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow) !important;
-  padding: 10px 14px !important;
+  padding: 6px 8px !important;
+}
+
+body:not(.workbench-page) .machine-bar {
+  background: #0c1020 !important;
 }
 
 /* Form Inputs, Buttons, and Select elements */
@@ -207,6 +219,13 @@ textarea:focus {
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
   border-right: 0 !important;
   border-radius: 12px 0 0 12px !important;
+}
+
+.edge-handle.is-active,
+.machine-jog-handle.is-active,
+.canvas-tools-toggle.is-active {
+  background: color-mix(in srgb, var(--cnc-accent) 82%, rgba(15, 23, 42, 0.42)) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
 }
 
 /* File list picker styling */
