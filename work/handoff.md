@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-03 - Show Translucent `Stop` Overlay During `Go to XYZ` and `Step Jog` Motion
+
+- `www/preview.js`, `www/machine-bar.js`: `#mb-stop` now becomes visible and active during `Go to XYZ` (`jogGotoPending` + `cnc-jog-motion-animation`), `Step Jog` (`jogStepPending`), and `Smooth Jog` (`jogStartPending` / `JOGGING`), and hides again once idle.
+- Verified: `npm test` **103/103 files (987/987 tests) PASSED**; `390×844` browser check **PASSED**.
+
 ## 2026-12-03 - Large Workshop Coordinates, Translucent Safety Overlays & Smart `BLOCKED` Jump
 
 - `www/machine-bar.js`, `www/style.css`, `www/preview.js`, `www/preview.css`, `www/lib/workbench-controller.js`, `www/skins/aurora-glass/theme.css`:

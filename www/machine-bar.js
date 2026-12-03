@@ -28,6 +28,7 @@
   let jogStartPending = false;
   let jogStepPending = false;
   let jogGotoPending = false;
+  let jogMotionAnimating = false;
   let jogPointerId = null;
   let jogSessionId = 0;
   let motionSettingsModule = null;
@@ -124,7 +125,7 @@
     // Machine operations (Home / Work Zero / Z Zero) leave job.state at IDLE
     // while the machine is physically moving; active Jog is motion as well.
     // Stop derives from total machine-activity state, not job state alone.
-    if (machineOperationActive() || jogIsUiActive()) return false;
+    if (machineOperationActive() || jogIsUiActive() || jogMotionAnimating) return false;
     return !ACTIVE_STATES.has(state) || state === 'STOPPING';
   }
 
@@ -1172,6 +1173,8 @@
   }
 
   async function stopJob() {
+    jogMotionAnimating = false;
+    window.dispatchEvent(new CustomEvent('cnc-jog-goto-cancel'));
     const state = visibleJobState();
     const jogActive = jogIsUiActive();
     if (state === 'STOPPING' && !jogActive) {
@@ -1645,7 +1648,8 @@
   }
 
   function jogIsUiActive() {
-    return ['PREPARING_SAFE_Z', 'JOGGING', 'STOPPING'].includes(String(STATE.jog?.state || ''));
+    return ['PREPARING_SAFE_Z', 'JOGGING', 'STOPPING'].includes(String(STATE.jog?.state || '')) ||
+      jogGotoPending || jogStepPending || jogStartPending;
   }
 
   function resetJoystickVisual() {
@@ -1745,6 +1749,7 @@
   async function stepJog(dx, dy, dz, safeJog) {
     if (jogStepPending || jogGotoPending || jogStartPending || jogTimer || jogIsUiActive()) return;
     jogStepPending = true;
+    renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
       await refreshProjectSafeZ();
@@ -1782,6 +1787,7 @@
       throw new Error('Enter at least one X, Y, or Z coordinate.');
     }
     jogGotoPending = true;
+    renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
       await refreshProjectSafeZ();
@@ -1806,6 +1812,7 @@
     if (jogStartPending || jogTimer || jogIsUiActive()) return;
     const sessionId = ++jogSessionId;
     jogStartPending = true;
+    renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
       await refreshProjectSafeZ();
@@ -1833,6 +1840,7 @@
       render();
     } finally {
       jogStartPending = false;
+      renderJogReadouts();
     }
   }
 
@@ -2868,6 +2876,10 @@
     button('machine-drawer-overlay', () => toggleDrawer(false));
     window.addEventListener('cnc-workbench-drawer-open', () => {
       if (STATE.jogDockOpen) toggleJogDock(false);
+    });
+    window.addEventListener('cnc-jog-motion-animation', (event) => {
+      jogMotionAnimating = Boolean(event?.detail?.active);
+      renderJogReadouts();
     });
     button('mb-jog-dock-toggle', () => toggleJogDock());
     button('mb-jog-settings-toggle', () => {

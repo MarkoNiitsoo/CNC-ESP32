@@ -7660,6 +7660,13 @@ addEventListener('cnc-position-update', (event) => {
   lastCanvasWorkPosition = { x: Number(position.x), y: Number(position.y), z: Number(position.z) || 0 };
   if (!jogging && !jogGotoAnimationFrame) draw();
 });
+let jogMotionAnimActive = false;
+function notifyJogMotionAnimating(active) {
+  const next = Boolean(active);
+  if (jogMotionAnimActive === next) return;
+  jogMotionAnimActive = next;
+  window.dispatchEvent(new CustomEvent('cnc-jog-motion-animation', { detail: { active: next } }));
+}
 function stopJogGotoAnimation() {
   if (jogGotoAnimationFrame) cancelAnimationFrame(jogGotoAnimationFrame);
   jogGotoAnimationFrame = 0;
@@ -7709,6 +7716,7 @@ function startJogToolAnimation(from, to, xyFeedMax, zFeedMax, minDurationMs = 80
 }
 addEventListener('cnc-jog-goto-cancel', () => {
   stopJogGotoAnimation();
+  notifyJogMotionAnimating(false);
   draw();
 });
 addEventListener('cnc-jog-goto-start', (event) => {
@@ -7718,20 +7726,22 @@ addEventListener('cnc-jog-goto-start', (event) => {
   const toZ = Number(to.z) || 0;
   const xyDist = Math.hypot(to.x - from.x, to.y - from.y);
   const zDist = Math.abs(toZ - fromZ);
+  notifyJogMotionAnimating(true);
+  const done = () => notifyJogMotionAnimating(false);
   if (xyDist >= 0.001 && zDist >= 0.001) {
     if (toZ > fromZ + 0.001) {
       const zUpEnd = { x: from.x, y: from.y, z: toZ };
       startJogToolAnimation(from, zUpEnd, xyFeedMax, zFeedMax, 80, 0, () => {
-        startJogToolAnimation(zUpEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0);
+        startJogToolAnimation(zUpEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0, done);
       });
     } else {
       const xyEnd = { x: to.x, y: to.y, z: fromZ };
       startJogToolAnimation(from, xyEnd, xyFeedMax, zFeedMax, 80, 0, () => {
-        startJogToolAnimation(xyEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0);
+        startJogToolAnimation(xyEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0, done);
       });
     }
   } else {
-    startJogToolAnimation(from, to, xyFeedMax, zFeedMax, 80, 0);
+    startJogToolAnimation(from, to, xyFeedMax, zFeedMax, 80, 0, done);
   }
 });
 addEventListener('cnc-commanded-jog-position', (event) => {
