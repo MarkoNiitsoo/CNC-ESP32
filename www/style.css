@@ -2009,3 +2009,104 @@ a[data-icon],
   color: color-mix(in srgb, var(--cnc-danger) 45%, white);
   border-color: var(--cnc-danger);
 }
+
+.bottom-nav a.is-locked {
+  opacity: 0.78;
+  border: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+}
+
+.cnc-license-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  overflow: auto;
+  background: var(--cnc-panel-strong, #0d1419);
+  color: var(--cnc-text, #eef5f8);
+}
+
+.cnc-license-dialog::backdrop {
+  background: rgb(0 0 0 / 72%);
+}
+
+.cnc-license-dialog .history-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cnc-license-dialog .history-dialog-head h2,
+.cnc-license-dialog .history-dialog-head p {
+  margin: 0;
+}
+
+.cnc-license-meta {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.cnc-license-key-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cnc-license-key-field textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+}
+
+.modules-license-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.module-license-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cnc-panel-strong, #101821) 70%, transparent);
+}
+
+.module-license-row p {
+  margin: 2px 0 0;
+}
+
+.module-license-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.module-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border: 1px solid var(--line);
+}
+
+.module-tier-badge.is-unlocked {
+  color: #8ce99a;
+  border-color: color-mix(in srgb, #8ce99a 45%, transparent);
+}
+
+.module-tier-badge.is-locked {
+  color: var(--cnc-muted, #9fb0bd);
+}

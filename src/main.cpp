@@ -17,8 +17,13 @@
 #include <WiFi.h>
 #include <esp_system.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/ecdsa.h>
+#include <mbedtls/ecp.h>
+#include <mbedtls/bignum.h>
+#include <mbedtls/base64.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include "license_pubkey.h"
 #include "controller_comm.h"
 #include "marlin_response.h"
 #include "jog_drain.h"
@@ -629,6 +634,23 @@ Preferences devicePrefs;
 Preferences toolChangePrefs;
 Preferences recoveryPrefs;
 Preferences operatorPrefs;
+Preferences licensePrefs;
+
+struct LicenseState {
+  bool valid = false;
+  String rawKey;
+  String tier = "free";
+  String featuresJson = "[]";
+  uint64_t expiresAt = 0;
+  String source = "none";
+  String error;
+};
+
+constexpr const char *kLicensePrefsNamespace = "license";
+constexpr const char *kLicensePrefsKey = "key";
+constexpr const char *kLicenseSdPath = "/esp32-cnc/license.key";
+
+LicenseState licenseState;
 DeviceIdentity deviceIdentity;
 ToolChangeSettings toolChangeSettings;
 String activeWifiMode = "ap";
@@ -6734,6 +6756,266 @@ void handleDeviceInfo() {
   server.send(200, "application/json", deviceInfoJson());
 }
 
+bool base64UrlDecodeToBuffer(const String &b64url, uint8_t *outBuf, size_t maxOutLen, size_t &outLen) {
+  outLen = 0;
+  if (b64url.length() == 0) return false;
+  String b64;
+  b64.reserve(b64url.length() + 4);
+  for (size_t i = 0; i < b64url.length(); i++) {
+    char c = b64url[i];
+    if (c == '-') c = '+';
+    else if (c == '_') c = '/';
+    b64 += c;
+  }
+  while ((b64.length() % 4) != 0) {
+    b64 += '=';
+  }
+  return mbedtls_base64_decode(
+             outBuf, maxOutLen, &outLen,
+             reinterpret_cast<const unsigned char *>(b64.c_str()), b64.length()) == 0;
+}
+
+bool verifyOfflineLicenseKey(const String &rawKeyIn, const String &expectedDeviceId, LicenseState &out) {
+  out = LicenseState{};
+  String rawKey = rawKeyIn;
+  rawKey.trim();
+  if (rawKey.length() == 0) {
+    out.error = "License key is empty";
+    return false;
+  }
+  if (!rawKey.startsWith("CNC1-")) {
+    out.error = "Invalid license prefix";
+    return false;
+  }
+  const String body = rawKey.substring(5);
+  const int dotIdx = body.indexOf('.');
+  if (dotIdx <= 0 || dotIdx != body.lastIndexOf('.')) {
+    out.error = "Malformed license key format";
+    return false;
+  }
+  const String payloadB64 = body.substring(0, dotIdx);
+  const String sigB64 = body.substring(dotIdx + 1);
+
+  uint8_t sigBytes[64];
+  size_t sigLen = 0;
+  if (!base64UrlDecodeToBuffer(sigB64, sigBytes, sizeof(sigBytes), sigLen) || sigLen != 64) {
+    out.error = "Invalid ECDSA signature length";
+    return false;
+  }
+
+  uint8_t hash[32];
+  if (mbedtls_sha256_ret(reinterpret_cast<const unsigned char *>(payloadB64.c_str()),
+                         payloadB64.length(), hash, 0) != 0) {
+    out.error = "SHA-256 hashing failed";
+    return false;
+  }
+
+  mbedtls_ecp_group grp;
+  mbedtls_ecp_point Q;
+  mbedtls_mpi r;
+  mbedtls_mpi s;
+  mbedtls_ecp_group_init(&grp);
+  mbedtls_ecp_point_init(&Q);
+  mbedtls_mpi_init(&r);
+  mbedtls_mpi_init(&s);
+
+  bool sigOk = false;
+  if (mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
+      mbedtls_ecp_point_read_binary(&grp, &Q, kLicensePublicKeyUncompressed, sizeof(kLicensePublicKeyUncompressed)) == 0 &&
+      mbedtls_mpi_read_binary(&r, sigBytes, 32) == 0 &&
+      mbedtls_mpi_read_binary(&s, sigBytes + 32, 32) == 0 &&
+      mbedtls_ecdsa_verify(&grp, hash, sizeof(hash), &Q, &r, &s) == 0) {
+    sigOk = true;
+  }
+
+  mbedtls_mpi_free(&s);
+  mbedtls_mpi_free(&r);
+  mbedtls_ecp_point_free(&Q);
+  mbedtls_ecp_group_free(&grp);
+
+  if (!sigOk) {
+    out.error = "Invalid license signature";
+    return false;
+  }
+
+  uint8_t payloadBuf[512];
+  size_t payloadLen = 0;
+  if (!base64UrlDecodeToBuffer(payloadB64, payloadBuf, sizeof(payloadBuf) - 1, payloadLen) || payloadLen == 0) {
+    out.error = "Invalid license payload encoding";
+    return false;
+  }
+  payloadBuf[payloadLen] = '\0';
+
+  JsonDocument doc;
+  if (deserializeJson(doc, reinterpret_cast<const char *>(payloadBuf)) != DeserializationError::Ok) {
+    out.error = "Invalid license JSON payload";
+    return false;
+  }
+
+  String keyDeviceId = String(doc["id"] | "");
+  keyDeviceId.trim();
+  keyDeviceId.toUpperCase();
+  String expectedUpper = expectedDeviceId;
+  expectedUpper.trim();
+  expectedUpper.toUpperCase();
+  if (keyDeviceId.length() == 0 || expectedUpper.length() == 0 || keyDeviceId != expectedUpper) {
+    out.error = "License is bound to another device (" + (keyDeviceId.length() ? keyDeviceId : String("unknown")) + ")";
+    return false;
+  }
+
+  const uint64_t exp = doc["exp"] | 0ULL;
+  if (exp > 0) {
+    bool clockValid = false;
+    int64_t offsetMs = 0;
+    if (xSemaphoreTake(telemetryStateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      clockValid = stagedState.wallClock.valid;
+      offsetMs = stagedState.wallClock.offsetMs;
+      xSemaphoreGive(telemetryStateMutex);
+    }
+    if (clockValid) {
+      const uint64_t nowSec = static_cast<uint64_t>((static_cast<int64_t>(millis()) + offsetMs) / 1000LL);
+      if (nowSec > exp) {
+        out.expiresAt = exp;
+        out.error = "License has expired";
+        return false;
+      }
+    }
+  }
+
+  String featuresJson = "[";
+  bool hasPro = false;
+  bool hasAnyFeature = false;
+  JsonArray fArr = doc["f"].as<JsonArray>();
+  for (JsonVariant v : fArr) {
+    String feat = String(v.as<const char *>() ? v.as<const char *>() : "");
+    feat.trim();
+    if (feat.length() == 0) continue;
+    if (feat == "pro") hasPro = true;
+    if (hasAnyFeature) featuresJson += ",";
+    featuresJson += "\"" + jsonEscape(feat) + "\"";
+    hasAnyFeature = true;
+  }
+  featuresJson += "]";
+
+  out.valid = true;
+  out.rawKey = rawKey;
+  out.featuresJson = featuresJson;
+  out.tier = hasPro ? "pro" : (hasAnyFeature ? "custom" : "free");
+  out.expiresAt = exp;
+  out.error = "";
+  return true;
+}
+
+void saveLicenseKeyToStorage(const String &rawKey) {
+  licensePrefs.begin(kLicensePrefsNamespace, false);
+  licensePrefs.putString(kLicensePrefsKey, rawKey);
+  licensePrefs.end();
+  if (sdMounted) {
+    if (!SD_MMC.exists("/esp32-cnc")) {
+      SD_MMC.mkdir("/esp32-cnc");
+    }
+    File f = SD_MMC.open(kLicenseSdPath, FILE_WRITE);
+    if (f) {
+      f.print(rawKey);
+      f.close();
+    }
+  }
+}
+
+void clearLicenseKeyFromStorage() {
+  licensePrefs.begin(kLicensePrefsNamespace, false);
+  licensePrefs.remove(kLicensePrefsKey);
+  licensePrefs.end();
+  if (sdMounted && SD_MMC.exists(kLicenseSdPath)) {
+    SD_MMC.remove(kLicenseSdPath);
+  }
+}
+
+void loadLicenseState() {
+  String storedKey;
+  String source = "none";
+  if (sdMounted && SD_MMC.exists(kLicenseSdPath)) {
+    File f = SD_MMC.open(kLicenseSdPath, FILE_READ);
+    if (f && !f.isDirectory()) {
+      storedKey = f.readString();
+      storedKey.trim();
+      if (storedKey.length() > 0) source = "sd";
+    }
+    if (f) f.close();
+  }
+  if (storedKey.length() == 0) {
+    licensePrefs.begin(kLicensePrefsNamespace, true);
+    storedKey = licensePrefs.getString(kLicensePrefsKey, "");
+    licensePrefs.end();
+    storedKey.trim();
+    if (storedKey.length() > 0) source = "nvs";
+  }
+
+  LicenseState verified;
+  if (storedKey.length() > 0 && verifyOfflineLicenseKey(storedKey, deviceIdentity.deviceId, verified)) {
+    verified.source = source;
+    licenseState = verified;
+    if (source == "sd") {
+      licensePrefs.begin(kLicensePrefsNamespace, false);
+      licensePrefs.putString(kLicensePrefsKey, storedKey);
+      licensePrefs.end();
+    }
+  } else {
+    licenseState = LicenseState{};
+    licenseState.error = verified.error;
+    licenseState.source = "none";
+  }
+}
+
+String licenseStatusJson() {
+  String json = "{\"ok\":true,\"deviceId\":\"" + jsonEscape(deviceIdentity.deviceId) + "\"";
+  json += ",\"valid\":";
+  json += licenseState.valid ? "true" : "false";
+  json += ",\"tier\":\"" + jsonEscape(licenseState.tier) + "\"";
+  json += ",\"features\":" + (licenseState.featuresJson.length() ? licenseState.featuresJson : String("[]"));
+  json += ",\"expiresAt\":";
+  json += licenseState.expiresAt > 0 ? String(static_cast<unsigned long>(licenseState.expiresAt)) : "null";
+  json += ",\"source\":\"" + jsonEscape(licenseState.source) + "\"";
+  json += ",\"mockMode\":false";
+  if (licenseState.error.length() > 0) {
+    json += ",\"error\":\"" + jsonEscape(licenseState.error) + "\"";
+  }
+  json += "}";
+  return json;
+}
+
+void handleLicenseGet() {
+  server.send(200, "application/json", licenseStatusJson());
+}
+
+void handleLicensePost() {
+  const String body = server.arg("plain");
+  JsonDocument doc;
+  if (deserializeJson(doc, body) != DeserializationError::Ok) {
+    sendJsonError(400, "Invalid JSON payload");
+    return;
+  }
+  String key = String(doc["key"] | "");
+  key.trim();
+  LicenseState candidate;
+  if (!verifyOfflineLicenseKey(key, deviceIdentity.deviceId, candidate)) {
+    sendJsonError(400, candidate.error.length() ? candidate.error : "Invalid license key");
+    return;
+  }
+  saveLicenseKeyToStorage(candidate.rawKey);
+  candidate.source = sdMounted ? "sd+nvs" : "nvs";
+  licenseState = candidate;
+  logSystemEvent("License activated tier=" + licenseState.tier);
+  server.send(200, "application/json", licenseStatusJson());
+}
+
+void handleLicenseDelete() {
+  clearLicenseKeyFromStorage();
+  licenseState = LicenseState{};
+  logSystemEvent("License cleared");
+  server.send(200, "application/json", licenseStatusJson());
+}
+
 void handleDeviceUpdate() {
   if (jobIsActive()) {
     sendJsonError(409, "Device address can be changed only when the machine is idle.");
@@ -8901,7 +9183,7 @@ void handleJobStatus() {
 }
 
 void handleJobSelect() {
-  if (!ensureSdMounted()) {
+  if (!sdMounted) {
     sendJsonError(503, "SD card not mounted");
     return;
   }
@@ -11936,6 +12218,9 @@ void startHttpServer() {
   operatorRoute("/api/tool-change/settings", HTTP_PUT, handleToolChangeSettingsPut);
   httpRoute("/api/device", HTTP_GET, handleDeviceInfo);
   operatorRoute("/api/device", HTTP_PATCH, handleDeviceUpdate);
+  httpRoute("/api/license", HTTP_GET, handleLicenseGet);
+  operatorRoute("/api/license", HTTP_POST, handleLicensePost);
+  operatorRoute("/api/license", HTTP_DELETE, handleLicenseDelete);
   operatorRoute("/api/system/restart", HTTP_POST, handleSystemRestart);
   httpRoute("/api/machine/info", HTTP_GET, handleMachineInfo);
   operatorRoute("/api/machine/refresh", HTTP_POST, handleMachineRefresh);
@@ -12092,6 +12377,9 @@ void setup() {
   loadDeviceIdentity();
   logSystemEvent("Device identity load complete hostname=" + deviceIdentity.hostname +
                  " source=" + deviceIdentity.source);
+  loadLicenseState();
+  logSystemEvent("License load complete valid=" + String(licenseState.valid ? "true" : "false") +
+                 " tier=" + licenseState.tier);
   loadOperatorSettings();
   const bool operatorSecurityConfigured = operatorPinHash.length() > 0;
   logSystemEvent("Operator settings loaded configured=" +

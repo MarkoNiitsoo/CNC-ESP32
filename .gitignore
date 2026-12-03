@@ -6,3 +6,5 @@
 .vscode/ipch/
 node_modules/
 /dev/mock-sd/
+.secrets/
+*.pem

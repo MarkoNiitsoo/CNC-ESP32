@@ -398,11 +398,13 @@
 
   let lastSyncedSelectedGcodePath;
 
-  const NAV_PAGES = [
-    { id: 'files', label: 'Files', href: (isIndex) => (isIndex ? '#files' : '/#files'), navTarget: 'files', icon: 'files' },
-    { id: 'workbench', label: 'Workbench', href: () => workbenchNavHref(), navTarget: 'job', icon: 'placement' },
-    { id: 'settings', label: 'Settings', href: (isIndex) => (isIndex ? '#settings' : '/#settings'), navTarget: 'settings', icon: 'settings' },
+  const CORE_NAV_PAGES = [
+    { id: 'files', label: 'Files', href: (isIndex) => (isIndex ? '#files' : '/#files'), navTarget: 'files', icon: 'files', order: 10 },
+    { id: 'workbench', label: 'Workbench', href: () => workbenchNavHref(), navTarget: 'job', icon: 'placement', order: 20 },
+    { id: 'settings', label: 'Settings', href: (isIndex) => (isIndex ? '#settings' : '/#settings'), navTarget: 'settings', icon: 'settings', order: 90 },
   ];
+
+  const FALLBACK_MODULE_NAV = [];
 
   function workbenchNavHref() {
     let gcodePath = String(STATE.job?.selectedGcodePath || STATE.job?.gcodePath || '');
@@ -438,17 +440,37 @@
     const pathname = window.location.pathname || '/';
     const isIndex = pathname === '/' || pathname.endsWith('/index.html');
     const currentId = activeNavId();
+    const dynamicModules = window.CncModules?.getNavModules?.();
+    const pages = [
+      ...CORE_NAV_PAGES,
+      ...(Array.isArray(dynamicModules) && dynamicModules.length ? dynamicModules : FALLBACK_MODULE_NAV),
+    ].sort((a, b) => (Number(a.order) || 50) - (Number(b.order) || 50));
+
     nav.textContent = '';
-    NAV_PAGES.forEach((page) => {
+    pages.forEach((page) => {
       const link = document.createElement('a');
-      const href = page.href(isIndex);
-      link.href = href;
-      if (isIndex && href.startsWith('#') && page.navTarget) {
-        link.dataset.navTarget = page.navTarget;
-      }
+      const rawHref = typeof page.href === 'function' ? page.href(isIndex) : page.href;
+      if (page.moduleId) link.dataset.moduleId = page.moduleId;
       if (page.icon) link.dataset.icon = page.icon;
-      link.textContent = page.label;
-      const isActive = page.id === currentId;
+
+      if (page.locked) {
+        link.href = '#license';
+        link.classList.add('is-locked');
+        link.textContent = `${page.label} 🔒`;
+        link.setAttribute('aria-label', `${page.label} (Locked - requires license)`);
+        link.addEventListener('click', (event) => {
+          event.preventDefault();
+          window.CncModules?.openLicenseDialog?.(page.moduleId || page.id);
+        });
+      } else {
+        link.href = rawHref;
+        if (isIndex && typeof rawHref === 'string' && rawHref.startsWith('#') && page.navTarget) {
+          link.dataset.navTarget = page.navTarget;
+        }
+        link.textContent = page.label;
+      }
+
+      const isActive = !page.locked && page.id === currentId;
       link.classList.toggle('active', isActive);
       if (isActive) link.setAttribute('aria-current', 'page');
       nav.append(link);
@@ -3142,6 +3164,7 @@
     applyOrdinaryControlGuard();
     silentlyReconnectOperator().catch(() => {});
     window.addEventListener('cnc-selected-job-changed', renderUnifiedNav);
+    window.addEventListener('cnc-modules-changed', renderUnifiedNav);
     window.addEventListener('hashchange', renderUnifiedNav);
   }
 

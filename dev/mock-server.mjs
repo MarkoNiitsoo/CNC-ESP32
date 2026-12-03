@@ -10,6 +10,8 @@ import { MockSD } from './mock-sd.mjs';
 import { deviceIdentityLocked, localUrlForHostname, sanitizeHostnameInput } from '../www/lib/device-settings.js';
 import { DEFAULT_TOOL_CHANGE_SETTINGS, normalizeToolChangeSettings } from '../www/lib/tool-change-settings.js';
 import { migrateProjectSafeZ } from '../www/lib/job-safe-z.js';
+import { verifyLicenseKey } from './license-crypto.mjs';
+import { LICENSE_PUBLIC_KEY_PEM } from './license-pubkey.mjs';
 
 const DEV_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PROJECT_ROOT = path.resolve(DEV_DIR, '..');
@@ -170,9 +172,14 @@ export async function createMockEnvironment(options = {}) {
     // WS command-authorization secret — never sent in state slices, only in Claim/Reconnect body.
     socketCommandToken: '',
   };
+  const license = {
+    key: String(config.licenseKey || '').trim(),
+    publicKeyPem: config.licensePublicKeyPem || LICENSE_PUBLIC_KEY_PEM,
+    mockUnlockAll: config.mockUnlockAll !== false,
+  };
   return {
     projectRoot, wwwRoot: path.join(projectRoot, 'www'), config, sd, marlin, runner, frame, jog, device, marlinLog,
-    toolChangeSettings, recoveryCheckpoint, operator, startedAt: Date.now(),
+    toolChangeSettings, recoveryCheckpoint, operator, license, startedAt: Date.now(),
   };
 }
 
@@ -427,8 +434,8 @@ export async function createMockServer(options = {}) {
       const pathname = url.pathname;
 
       if (env.runner.controllerState === 'unresponsive' || env.runner.controllerState === 'recovering') {
-        const exempt = ['/api/job/stop', '/api/jog/stop', '/api/stop', '/api/controller/recover', '/api/operator/status', '/api/health', '/api/device', '/api/job/status', '/api/ui/status', '/api/sd/status', '/api/marlin/log'];
-        if (!exempt.includes(pathname) && !pathname.startsWith('/api/operator/')) {
+        const exempt = ['/api/job/stop', '/api/jog/stop', '/api/stop', '/api/controller/recover', '/api/operator/status', '/api/health', '/api/device', '/api/license', '/api/job/status', '/api/ui/status', '/api/sd/status', '/api/marlin/log'];
+        if (!exempt.includes(pathname) && !pathname.startsWith('/api/operator/') && !pathname.startsWith('/api/license')) {
           return json(res, 503, {
             ok: false,
             error: 'Marlin is not responding. Machine commands are blocked until controller communication is restored.',
@@ -591,6 +598,91 @@ export async function createMockServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/system/restart') {
         if (deviceIdentityLocked(env.runner.status.state)) throw new Error('Restart is allowed only when the machine is idle.');
         return json(res, 202, { ok: true, restarting: true, mockMode: true });
+      }
+      const currentLicenseStatus = () => {
+        if (env.license.key) {
+          const verified = verifyLicenseKey(env.license.key, env.device.deviceId, { publicKeyPem: env.license.publicKeyPem });
+          if (verified.valid) {
+            return {
+              ok: true,
+              deviceId: env.device.deviceId,
+              valid: true,
+              tier: verified.tier,
+              features: verified.features,
+              expiresAt: verified.expiresAt,
+              source: 'key',
+              mockMode: true,
+              mockUnlockAll: false,
+            };
+          }
+          return {
+            ok: true,
+            deviceId: env.device.deviceId,
+            valid: false,
+            tier: 'free',
+            features: [],
+            expiresAt: verified.expiresAt || null,
+            source: 'none',
+            error: verified.error,
+            mockMode: true,
+            mockUnlockAll: false,
+          };
+        }
+        if (env.license.mockUnlockAll) {
+          return {
+            ok: true,
+            deviceId: env.device.deviceId,
+            valid: true,
+            tier: 'pro',
+            features: ['pro'],
+            expiresAt: null,
+            source: 'mock-dev',
+            mockMode: true,
+            mockUnlockAll: true,
+          };
+        }
+        return {
+          ok: true,
+          deviceId: env.device.deviceId,
+          valid: false,
+          tier: 'free',
+          features: [],
+          expiresAt: null,
+          source: 'none',
+          mockMode: true,
+          mockUnlockAll: false,
+        };
+      };
+      if (req.method === 'GET' && pathname === '/api/license') {
+        return json(res, 200, currentLicenseStatus());
+      }
+      if (req.method === 'POST' && pathname === '/api/license') {
+        const body = await readJson(req);
+        const rawKey = String(body.key || '').trim();
+        const verified = verifyLicenseKey(rawKey, env.device.deviceId, { publicKeyPem: env.license.publicKeyPem });
+        if (!verified.valid) {
+          return json(res, 400, { ok: false, error: verified.error || 'Invalid license key' });
+        }
+        env.license.key = rawKey;
+        env.license.mockUnlockAll = false;
+        await env.sd.writeText('/esp32-cnc/license.key', rawKey, { overwrite: true });
+        return json(res, 200, currentLicenseStatus());
+      }
+      if (req.method === 'DELETE' && pathname === '/api/license') {
+        env.license.key = '';
+        env.license.mockUnlockAll = false;
+        await env.sd.delete('/esp32-cnc/license.key').catch(() => {});
+        return json(res, 200, currentLicenseStatus());
+      }
+      if (req.method === 'POST' && pathname === '/api/license/mock-mode') {
+        const body = await readJson(req);
+        const mode = String(body.mode || '').toLowerCase();
+        if (mode !== 'free' && mode !== 'pro') {
+          return json(res, 400, { ok: false, error: 'mode must be free or pro' });
+        }
+        env.license.key = '';
+        env.license.mockUnlockAll = mode === 'pro';
+        return json(res, 200, currentLicenseStatus());
       }
       if (req.method === 'GET' && pathname === '/api/ui/status') {
         return json(res, 200, { sdUiAvailable: true, indexFromSd: false, wwwPath: '/www', mockMode: true });

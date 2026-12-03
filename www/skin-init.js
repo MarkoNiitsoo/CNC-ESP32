@@ -38,6 +38,10 @@ function setupSelector(manager) {
   });
 }
 
+import('./lib/modules.js')
+  .then(({ initModuleSystem }) => initModuleSystem())
+  .catch(() => {});
+
 initializeSkinSystem({ root: document, onWarning: showWarning })
   .then((manager) => {
     window.CncSkin = manager;

@@ -42,6 +42,10 @@ const toolChangeParkFields = document.querySelector('#tool-change-park-fields');
 const touchPlateEnabledInput = document.querySelector('#touch-plate-enabled');
 const touchPlateFields = document.querySelector('#touch-plate-fields');
 const toolChangeSettingsResult = document.querySelector('#tool-change-settings-result');
+const modulesLicenseSummary = document.querySelector('#modules-license-summary');
+const modulesListEl = document.querySelector('#modules-list');
+const manageLicenseBtn = document.querySelector('#manage-license-btn');
+const toggleMockLicenseBtn = document.querySelector('#toggle-mock-license-btn');
 
 const currentJobKey = 'lowrider.currentJob';
 const FILE_LONG_PRESS_MS = 450;
@@ -315,6 +319,56 @@ function renderDeviceInfo(info) {
   updateDeviceSettingsLock();
 }
 
+function renderModulesLicensePanel(detail = window.CncModules?.getState?.()) {
+  if (!modulesLicenseSummary && !modulesListEl) return;
+  const license = detail?.license || {};
+  const modules = Array.isArray(detail?.modules) ? detail.modules : [];
+  const tierLabel = license.valid
+    ? `${String(license.tier || 'pro').toUpperCase()} (${(license.features || []).join(', ') || 'pro'})`
+    : 'Free Edition';
+  if (modulesLicenseSummary) {
+    modulesLicenseSummary.innerHTML = `
+      <dl>
+        <dt>Device ID</dt><dd><code>${html(license.deviceId || '-')}</code></dd>
+        <dt>License Status</dt><dd>${html(tierLabel)}</dd>
+        <dt>Source</dt><dd>${html(license.source || 'none')}</dd>
+      </dl>`;
+  }
+  if (toggleMockLicenseBtn) {
+    toggleMockLicenseBtn.hidden = !license.mockMode;
+    toggleMockLicenseBtn.textContent = license.mockUnlockAll
+      ? 'Dev: Switch to Free (Locked)'
+      : 'Dev: Switch to Pro (Unlocked)';
+  }
+  if (modulesListEl) {
+    if (!modules.length) {
+      modulesListEl.innerHTML = '<p class="form-hint">No modular add-ons loaded.</p>';
+    } else {
+      modulesListEl.innerHTML = modules.map((mod) => {
+        const unlocked = Boolean(mod.unlocked);
+        const badgeClass = unlocked ? 'is-unlocked' : 'is-locked';
+        const badgeText = unlocked ? 'Unlocked' : 'Locked 🔒';
+        const actionHtml = unlocked && mod.nav?.href
+          ? `<a class="secondary-button" href="${html(mod.nav.href)}">Open</a>`
+          : unlocked
+            ? '<span class="form-hint">Active in Workbench</span>'
+            : `<button type="button" class="primary-action" data-unlock-module="${html(mod.id)}">Unlock</button>`;
+        return `
+          <div class="module-license-row">
+            <div>
+              <strong>${html(mod.name || mod.id)}</strong>
+              <p class="form-hint">${html(mod.description || '')}</p>
+            </div>
+            <div class="module-license-actions">
+              <span class="module-tier-badge ${badgeClass}">${badgeText}</span>
+              ${actionHtml}
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+}
+
 async function loadDeviceSettings() {
   const res = await fetch('/api/device');
   const data = await readJson(res);
@@ -393,6 +447,9 @@ function showView(name) {
       : viewName === 'settings'
         ? 'Settings'
         : 'Files';
+  }
+  if (viewName === 'settings') {
+    renderModulesLicensePanel();
   }
   if (viewName === 'settings' && !machineSettingsLoaded) {
     machineSettingsLoaded = true;
@@ -1440,6 +1497,26 @@ document.addEventListener('click', (event) => {
 });
 window.addEventListener('hashchange', routeFromHash);
 
+manageLicenseBtn?.addEventListener('click', () => {
+  window.CncModules?.openLicenseDialog?.('');
+});
+
+toggleMockLicenseBtn?.addEventListener('click', () => {
+  const lic = window.CncModules?.getState?.().license;
+  window.CncModules?.setMockMode?.(lic?.mockUnlockAll ? 'free' : 'pro');
+});
+
+modulesListEl?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-unlock-module]');
+  if (btn) {
+    window.CncModules?.openLicenseDialog?.(btn.dataset.unlockModule || '');
+  }
+});
+
+window.addEventListener('cnc-modules-changed', (event) => {
+  renderModulesLicensePanel(event.detail);
+});
+
 async function init() {
   bootingInitialRoute = true;
   const initialView = await resolveInitialView();
@@ -1458,6 +1535,7 @@ async function init() {
   window.CncTelemetry?.subscribe('log', applyLogs);
   window.CncTelemetry?.start();
   renderCurrentJob();
+  renderModulesLicensePanel();
   await ensureViewData(initialView);
   bootingInitialRoute = false;
   routeFromHash();

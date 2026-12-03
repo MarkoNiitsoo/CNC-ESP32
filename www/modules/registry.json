@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "edition": "core",
+  "bundles": {
+    "pro": [
+      "cam-designer",
+      "bit-catalog",
+      "helper-scripts",
+      "cut-simulator",
+      "tool-setter",
+      "tool-library",
+      "semi-auto-m6",
+      "tool-power",
+      "laser",
+      "aux-devices",
+      "tool-id",
+      "macros"
+    ],
+    "cam-suite": [
+      "cam-designer",
+      "bit-catalog",
+      "helper-scripts",
+      "cut-simulator"
+    ],
+    "tool-pro": [
+      "tool-setter",
+      "tool-library",
+      "semi-auto-m6",
+      "tool-power",
+      "laser"
+    ],
+    "automation-pro": [
+      "aux-devices",
+      "tool-id",
+      "macros"
+    ]
+  },
+  "modules": []
+}
