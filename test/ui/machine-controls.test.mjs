@@ -529,9 +529,12 @@ describe('Phase 3 command fallback and canonical confirmation policy', () => {
     );
   });
 
-  it('animates remote jog and goto physical moves across all connected clients while snapping origin-only shifts', () => {
-    expect(preview).toContain('function animateJogMoveSequence(from, to, xyFeedMax, zFeedMax)');
-    expect(preview).toMatch(/addEventListener\('cnc-position-update'[\s\S]*originShiftOnly[\s\S]*!jobActive[\s\S]*animateJogMoveSequence\(prevWork, nextWork/);
-    expect(preview).toMatch(/addEventListener\('cnc-jog-goto-start'[\s\S]*animateJogMoveSequence\(from, to, xyFeedMax, zFeedMax\)/);
+  it('drives jog and goto animations purely from server-authoritative WS move events', () => {
+    expect(preview).toContain("window.CncTelemetry?.subscribe('move', handleMoveTelemetry)");
+    expect(preview).toContain('function handleMoveTelemetry(ev)');
+    expect(preview).not.toContain('function animateJogMoveSequence(');
+    expect(preview).not.toContain("addEventListener('cnc-jog-goto-start'");
+    expect(machineBar).toContain("window.CncTelemetry?.subscribe('move', (ev) =>");
+    expect(machineBar).not.toContain('dispatchJogMoveAnimation');
   });
 });

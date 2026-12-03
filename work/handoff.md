@@ -1,4 +1,11 @@
 # Handoff
+## 2026-12-03 - Controller-Authoritative WebSocket `move` Events & Mid-Flight Stop
+
+- `dev/mock-server.mjs`, `src/main.cpp`, `www/machine-bar.js`, `www/preview.js`, `test/ui/machine-controls.test.mjs`, `test/mock/mock-server.test.mjs`:
+  - Replaced client-side predictive jog/goto animations and remote-move guessing with controller-authoritative WebSocket `event` (`channel: "move"`, `status: "moving" | "settled" | "stopped"`) emitted by both `src/main.cpp` and `dev/mock-server.mjs`.
+  - All connected browsers now drive canvas tool animation and translucent `#mb-stop` visibility purely from server `move` events, and `Stop` (`M410` / `/api/job/stop` / `safety.stop`) halts timed moves mid-flight at the exact interpolated/physical position across all clients.
+- Verified: `npm test` **103/103 files (989/989 tests) PASSED**, `pio test -e native` **57/57 PASSED**, `pio run -e esp32cam` **SUCCESS**, and live 2-client `390×844` browser verification **PASSED**.
+
 ## 2026-12-03 - Synchronize Jog/Goto Toolpath Animation Across All Connected Clients
 
 - `www/preview.js`, `dev/mock-server.mjs`, `test/ui/machine-controls.test.mjs`: Remote `cnc-position-update` physical moves now trigger `animateJogMoveSequence(...)` (with `originShiftOnly` and `!jobActive` guards) so all connected browsers (PC + phone) animate jog/goto/step moves and show `#mb-stop` together.

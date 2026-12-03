@@ -7645,57 +7645,14 @@ previewTabButtons.forEach((button) => {
 addEventListener('hashchange', routePreviewTab);
 addEventListener('resize', draw);
 addEventListener('cnc-skin-change', draw);
-let prevCanvasWorkPosition = null;
-let lastCanvasMachinePosition = null;
 addEventListener('cnc-position-update', (event) => {
   const position = event.detail || {};
   if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
   if (position.frame) currentMachineFrame = position.frame;
   liveToolPosition = { ...position };
-  const prevWork = lastCanvasWorkPosition ? { ...lastCanvasWorkPosition } : null;
-  const prevMachine = lastCanvasMachinePosition ? { ...lastCanvasMachinePosition } : null;
-  const nextWork = { x: Number(position.x), y: Number(position.y), z: Number(position.z) || 0 };
-  const frameMachine = position.frame?.machine;
-  const nextMachine = frameMachine && Number.isFinite(Number(frameMachine.x)) && Number.isFinite(Number(frameMachine.y))
-    ? { x: Number(frameMachine.x), y: Number(frameMachine.y), z: Number(frameMachine.z) || 0 }
-    : null;
-  if (nextMachine) lastCanvasMachinePosition = nextMachine;
-  const jogging = window.CncMachineBar?.getState?.()?.jog?.state === 'JOGGING';
-  if (jogging) {
-    if (!jogGotoAnimationFrame) {
-      prevCanvasWorkPosition = prevWork || { ...nextWork };
-      lastCanvasWorkPosition = { ...nextWork };
-    }
-    return;
-  }
-  const originShiftOnly = Boolean(
-    prevMachine && nextMachine
-    && Math.hypot(nextMachine.x - prevMachine.x, nextMachine.y - prevMachine.y) < 0.001
-    && Math.abs(nextMachine.z - prevMachine.z) < 0.001,
-  );
-  const jobActive = ['PREPARING', 'RUNNING', 'PAUSING', 'RESUMING', 'STOPPING'].includes(
-    String(jobRunStatus?.state || '').toUpperCase(),
-  );
-  if (prevWork && !originShiftOnly && !jobActive && !jogGotoAnimationFrame) {
-    const xyDist = Math.hypot(nextWork.x - prevWork.x, nextWork.y - prevWork.y);
-    const zDist = Math.abs(nextWork.z - prevWork.z);
-    if (xyDist >= 0.001 || zDist >= 0.001) {
-      const jogState = window.CncMachineBar?.getState?.()?.jog || {};
-      animateJogMoveSequence(prevWork, nextWork, Number(jogState.xyFeedMax) || 3000, Number(jogState.zFeedMax) || 400);
-      return;
-    }
-  }
-  prevCanvasWorkPosition = { ...nextWork };
-  lastCanvasWorkPosition = { ...nextWork };
+  lastCanvasWorkPosition = { x: Number(position.x), y: Number(position.y), z: Number(position.z) || 0 };
   if (!jogGotoAnimationFrame) draw();
 });
-let jogMotionAnimActive = false;
-function notifyJogMotionAnimating(active) {
-  const next = Boolean(active);
-  if (jogMotionAnimActive === next) return;
-  jogMotionAnimActive = next;
-  window.dispatchEvent(new CustomEvent('cnc-jog-motion-animation', { detail: { active: next } }));
-}
 function stopJogGotoAnimation() {
   if (jogGotoAnimationFrame) cancelAnimationFrame(jogGotoAnimationFrame);
   jogGotoAnimationFrame = 0;
@@ -7714,7 +7671,7 @@ function startJogToolAnimation(from, to, xyFeedMax, zFeedMax, minDurationMs = 80
   const zSpeedMmS = Math.max(0.5, (Number(zFeedMax) || 400) / 60);
   const computedMs = Math.max((xyDist / xySpeedMmS) * 1000, (zDist / zSpeedMmS) * 1000);
   const durationMs = fixedDurationMs > 0
-    ? Math.max(fixedDurationMs, computedMs)
+    ? Math.max(40, Math.min(60000, fixedDurationMs))
     : Math.max(minDurationMs, Math.min(15000, computedMs));
   const startTime = performance.now();
   const step = (now) => {
@@ -7736,53 +7693,18 @@ function startJogToolAnimation(from, to, xyFeedMax, zFeedMax, minDurationMs = 80
         ? { x: to.x, y: to.y, z: Number(to.z) || 0, source: 'JOG_GOTO' }
         : null;
       lastCanvasWorkPosition = { x: to.x, y: to.y, z: Number(to.z) || 0 };
-      prevCanvasWorkPosition = { ...lastCanvasWorkPosition };
       draw();
       onComplete?.();
     }
   };
   jogGotoAnimationFrame = requestAnimationFrame(step);
 }
-function animateJogMoveSequence(from, to, xyFeedMax, zFeedMax) {
-  if (!from || !to) return;
-  const fromZ = Number(from.z) || 0;
-  const toZ = Number(to.z) || 0;
-  const xyDist = Math.hypot(to.x - from.x, to.y - from.y);
-  const zDist = Math.abs(toZ - fromZ);
-  notifyJogMotionAnimating(true);
-  const done = () => notifyJogMotionAnimating(false);
-  if (xyDist >= 0.001 && zDist >= 0.001) {
-    if (toZ > fromZ + 0.001) {
-      const zUpEnd = { x: from.x, y: from.y, z: toZ };
-      startJogToolAnimation(from, zUpEnd, xyFeedMax, zFeedMax, 80, 0, () => {
-        startJogToolAnimation(zUpEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0, done);
-      });
-    } else {
-      const xyEnd = { x: to.x, y: to.y, z: fromZ };
-      startJogToolAnimation(from, xyEnd, xyFeedMax, zFeedMax, 80, 0, () => {
-        startJogToolAnimation(xyEnd, { x: to.x, y: to.y, z: toZ }, xyFeedMax, zFeedMax, 80, 0, done);
-      });
-    }
-  } else {
-    startJogToolAnimation(from, to, xyFeedMax, zFeedMax, 80, 0, done);
-  }
-}
-addEventListener('cnc-jog-goto-cancel', () => {
-  stopJogGotoAnimation();
-  notifyJogMotionAnimating(false);
-  draw();
-});
-addEventListener('cnc-jog-goto-start', (event) => {
-  const { from, to, xyFeedMax, zFeedMax } = event.detail || {};
-  animateJogMoveSequence(from, to, xyFeedMax, zFeedMax);
-});
 addEventListener('cnc-commanded-jog-position', (event) => {
   const next = event.detail || {};
   if (!Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
   const isJogging = String(next.state || '').toUpperCase() === 'JOGGING';
   if (!isJogging && jogGotoAnimationFrame) return;
   const current = jogGotoAnimatedPosition
-    || prevCanvasWorkPosition
     || lastCanvasWorkPosition
     || liveToolPosition;
   if (!current || !Number.isFinite(current.x) || !Number.isFinite(current.y)) {
@@ -7808,14 +7730,6 @@ addEventListener('cnc-machine-frame', (event) => {
       y: Number(currentMachineFrame.work.y),
       z: Number(currentMachineFrame.work.z) || 0,
     };
-    prevCanvasWorkPosition = { ...lastCanvasWorkPosition };
-    if (currentMachineFrame?.machine && Number.isFinite(Number(currentMachineFrame.machine.x)) && Number.isFinite(Number(currentMachineFrame.machine.y))) {
-      lastCanvasMachinePosition = {
-        x: Number(currentMachineFrame.machine.x),
-        y: Number(currentMachineFrame.machine.y),
-        z: Number(currentMachineFrame.machine.z) || 0,
-      };
-    }
   }
   applySafeZInputLimits();
   refreshDryRunCommands();
@@ -7926,7 +7840,35 @@ window.CncTelemetry?.subscribe('job', (data) => {
     stopMotionAnimation();
   }
 });
+function handleMoveTelemetry(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  if (ev.status === 'moving') {
+    const from = ev.from;
+    const to = ev.to;
+    if (!from || !to || ![from.x, from.y, to.x, to.y].every((v) => Number.isFinite(Number(v)))) return;
+    startJogToolAnimation(
+      { x: Number(from.x), y: Number(from.y), z: Number(from.z) || 0 },
+      { x: Number(to.x), y: Number(to.y), z: Number(to.z) || 0 },
+      Number(ev.feedMmMin) || 3000,
+      Number(ev.feedMmMin) || 400,
+      40,
+      Number(ev.durationMs) || 0,
+    );
+    return;
+  }
+  if (ev.status === 'settled' || ev.status === 'stopped') {
+    stopJogGotoAnimation();
+    const pos = ev.position;
+    if (pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
+      const snapped = { x: Number(pos.x), y: Number(pos.y), z: Number(pos.z) || 0 };
+      liveToolPosition = { ...(liveToolPosition || {}), ...snapped };
+      lastCanvasWorkPosition = { ...snapped };
+    }
+    draw();
+  }
+}
 window.CncTelemetry?.subscribe('motion', handleMotionTelemetry);
+window.CncTelemetry?.subscribe('move', handleMoveTelemetry);
 window.CncTelemetry?.subscribe('system', (data) => {
   // Firmware frame trust flows in through the machine slice; no browser-side
   // recovery-health trust bookkeeping remains (F-2).

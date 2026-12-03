@@ -28,7 +28,7 @@
   let jogStartPending = false;
   let jogStepPending = false;
   let jogGotoPending = false;
-  let jogMotionAnimating = false;
+  let activeServerMove = false;
   let jogPointerId = null;
   let jogSessionId = 0;
   let motionSettingsModule = null;
@@ -125,7 +125,7 @@
     // Machine operations (Home / Work Zero / Z Zero) leave job.state at IDLE
     // while the machine is physically moving; active Jog is motion as well.
     // Stop derives from total machine-activity state, not job state alone.
-    if (machineOperationActive() || jogIsUiActive() || jogMotionAnimating) return false;
+    if (machineOperationActive() || jogIsUiActive() || activeServerMove) return false;
     return !ACTIVE_STATES.has(state) || state === 'STOPPING';
   }
 
@@ -1173,10 +1173,8 @@
   }
 
   async function stopJob() {
-    jogMotionAnimating = false;
-    window.dispatchEvent(new CustomEvent('cnc-jog-goto-cancel'));
     const state = visibleJobState();
-    const jogActive = jogIsUiActive();
+    const jogActive = jogIsUiActive() || activeServerMove;
     if (state === 'STOPPING' && !jogActive) {
       setMessage('Stop Now already requested');
       return;
@@ -1189,10 +1187,24 @@
           (confirmedState === 'ERROR' && job?.errorCode === 'COMMUNICATION_LOST');
       },
       { afterSequence: socketSliceToken('job'), description: 'Stop transition' });
+    const moveEndConfirmation = jogActive && window.CncTelemetry?.subscribe
+      ? new Promise((resolve) => {
+          const unsub = window.CncTelemetry.subscribe('move', (ev) => {
+            if (ev?.status === 'stopped' || ev?.status === 'settled') {
+              unsub();
+              resolve(ev);
+            }
+          });
+          setTimeout(() => unsub(), 6000);
+        })
+      : null;
     const stopConfirmation = jogActive
-      ? waitForSocketSlice('jog',
-        (jog) => ['IDLE', 'ERROR'].includes(String(jog?.state || '').toUpperCase()),
-        { afterSequence: socketSliceToken('jog'), description: 'Jog stop transition' })
+      ? Promise.race([
+          waitForSocketSlice('jog',
+            (jog) => ['IDLE', 'ERROR'].includes(String(jog?.state || '').toUpperCase()),
+            { afterSequence: socketSliceToken('jog'), description: 'Jog stop transition' }),
+          ...(moveEndConfirmation ? [moveEndConfirmation] : []),
+        ])
       : jobConfirmation;
     // Dispatch both authenticated paths immediately. Canonical job state is the success authority.
     const telemetry = window.CncTelemetry;
@@ -1686,23 +1698,6 @@
     return true;
   }
 
-  function currentWorkPositionForAnimation() {
-    const curX = Number.isFinite(Number(STATE.position?.x)) ? Number(STATE.position.x) : Number(STATE.frame?.work?.x);
-    const curY = Number.isFinite(Number(STATE.position?.y)) ? Number(STATE.position.y) : Number(STATE.frame?.work?.y);
-    const curZ = Number.isFinite(Number(STATE.position?.z)) ? Number(STATE.position.z) : Number(STATE.frame?.work?.z);
-    if (!Number.isFinite(curX) || !Number.isFinite(curY)) return null;
-    return { x: curX, y: curY, z: Number.isFinite(curZ) ? curZ : 0 };
-  }
-
-  function dispatchJogMoveAnimation(toResolver, settings) {
-    const from = currentWorkPositionForAnimation();
-    if (!from) return;
-    const to = toResolver(from);
-    window.dispatchEvent(new CustomEvent('cnc-jog-goto-start', {
-      detail: { from, to, xyFeedMax: settings.xyFeedMax, zFeedMax: settings.zFeedMax },
-    }));
-  }
-
   async function sendJogUpdate() {
     if (jogUpdatePending || STATE.jog?.state !== 'JOGGING') return;
     const sessionId = jogSessionId;
@@ -1754,20 +1749,12 @@
       await invalidatePausedResumeBeforeManualMotion();
       await refreshProjectSafeZ();
       const settings = jogSettings(safeJog);
-      dispatchJogMoveAnimation((from) => ({
-        x: from.x + (Number(dx) || 0),
-        y: from.y + (Number(dy) || 0),
-        z: from.z + (Number(dz) || 0),
-      }), settings);
       await apiPost('/api/jog/step', { dx, dy, dz, ...settings });
       const parts = [];
       if (dx) parts.push(`X${dx > 0 ? '+' : ''}${dx}`);
       if (dy) parts.push(`Y${dy > 0 ? '+' : ''}${dy}`);
       if (dz) parts.push(`Z${dz > 0 ? '+' : ''}${dz}`);
       setMessage(`Step ${parts.join(' ')} mm complete.`);
-    } catch (err) {
-      window.dispatchEvent(new CustomEvent('cnc-jog-goto-cancel'));
-      throw err;
     } finally {
       jogStepPending = false;
       renderJogReadouts();
@@ -1792,16 +1779,8 @@
       await invalidatePausedResumeBeforeManualMotion();
       await refreshProjectSafeZ();
       Object.assign(payload, jogSettings(safeJog));
-      dispatchJogMoveAnimation((from) => ({
-        x: Number.isFinite(x) ? x : from.x,
-        y: Number.isFinite(y) ? y : from.y,
-        z: Number.isFinite(z) ? z : from.z,
-      }), payload);
       await apiPost('/api/jog/goto', payload);
       setMessage(`Moved to ${parts.join(' ')} mm.`);
-    } catch (err) {
-      window.dispatchEvent(new CustomEvent('cnc-jog-goto-cancel'));
-      throw err;
     } finally {
       jogGotoPending = false;
       renderJogReadouts();
@@ -2877,10 +2856,6 @@
     window.addEventListener('cnc-workbench-drawer-open', () => {
       if (STATE.jogDockOpen) toggleJogDock(false);
     });
-    window.addEventListener('cnc-jog-motion-animation', (event) => {
-      jogMotionAnimating = Boolean(event?.detail?.active);
-      renderJogReadouts();
-    });
     button('mb-jog-dock-toggle', () => toggleJogDock());
     button('mb-jog-settings-toggle', () => {
       if (!STATE.jogDockOpen) {
@@ -3203,6 +3178,22 @@
       noteSocketSlice('machine', data);
       renderPositionReadouts();
     });
+    window.CncTelemetry?.subscribe('move', (ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.status === 'moving') {
+        activeServerMove = true;
+        render();
+        return;
+      }
+      if (ev.status === 'settled' || ev.status === 'stopped') {
+        activeServerMove = false;
+        const pos = ev.position;
+        if (pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y)) && Number.isFinite(Number(pos.z))) {
+          STATE.position = { x: Number(pos.x), y: Number(pos.y), z: Number(pos.z) };
+        }
+        render();
+      }
+    });
     window.addEventListener('blur', () => stopJog(false, false).catch(() => {}));
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
@@ -3241,7 +3232,11 @@
     });
 
     window.addEventListener('cnc-telemetry-transport', (event) => {
-      if (event.detail?.transportStatus === 'failed') stopOperatorHeartbeat();
+      const status = event.detail?.transportStatus;
+      if (status && status !== 'synchronized' && activeServerMove) {
+        activeServerMove = false;
+      }
+      if (status === 'failed') stopOperatorHeartbeat();
       else syncOperatorHeartbeat();
       renderControllerStatus();
       render();

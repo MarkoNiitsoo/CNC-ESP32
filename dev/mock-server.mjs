@@ -398,8 +398,11 @@ export async function createMockServer(options = {}) {
         return { ok: true, accepted: true, httpStatus: 200, code: 'VALIDATED', message: 'admitted', body: null };
       }
       if (action === 'safety.stop' || action === 'job.stop') {
+        const stoppedManual = abortMockManualMove('stop');
         if (env.runner.status.state === 'STOPPING') body = env.runner.snapshot('Stop already in progress.');
-        else body = env.runner.stop();
+        else if ((stoppedManual || (Date.now() - lastManualMoveStoppedAt < 1500)) && !env.runner.isActive()) {
+          body = env.runner.snapshot('Manual move stopped.');
+        } else body = env.runner.stop();
       } else if (action === 'job.pause') {
         body = env.runner.pause();
       } else if (action === 'job.resume') {
@@ -1157,17 +1160,36 @@ export async function createMockServer(options = {}) {
           env.runner.assertSafeZ(safeZ);
         }
         const backend = env.activeBackend();
-        const commands = ['M5', 'G21', 'G90', env.wcs?.activeWcs || 'G54'];
-        if (safeMove) commands.push(`G0 Z${safeZ.toFixed(3)} F400`);
-        commands.push(`G0${axes.includes('x') ? ' X0' : ''}${axes.includes('y') ? ' Y0' : ''} F3000`, 'G90');
-        for (const command of commands) {
+        for (const command of ['M5', 'G21', 'G90', env.wcs?.activeWcs || 'G54']) {
           const result = backend.execute(command, { priority: true });
           if (!result.ok) return json(res, 502, result);
         }
+        const wzSegments = [];
+        if (safeMove) {
+          wzSegments.push({
+            command: `G0 Z${safeZ.toFixed(3)} F400`,
+            to: { z: safeZ },
+            feedMmMin: 400,
+          });
+        }
+        wzSegments.push({
+          command: `G0${axes.includes('x') ? ' X0' : ''}${axes.includes('y') ? ' Y0' : ''} F3000`,
+          to: {
+            ...(axes.includes('x') ? { x: 0 } : {}),
+            ...(axes.includes('y') ? { y: 0 } : {}),
+            ...(safeMove ? { z: safeZ } : {}),
+          },
+          feedMmMin: 3000,
+        });
+        wzSegments.push({ command: 'G90', feedMmMin: 3000 });
+        const moveResult = await runMockManualMove({ source: 'work-zero', segments: wzSegments, backend });
+        if (!moveResult.ok) return json(res, 502, { ok: false, error: moveResult.error });
         syncMockFrame(env);
         return json(res, 200, {
-          ok: true, axes, safeMove, safeZ,
-          message: 'Work-zero move accepted. Z will remain at safe height after XY movement.',
+          ok: true, axes, safeMove, safeZ, stopped: Boolean(moveResult.stopped),
+          message: moveResult.stopped
+            ? 'Work-zero move stopped.'
+            : 'Work-zero move accepted. Z will remain at safe height after XY movement.',
         });
       }
       if (req.method === 'GET' && pathname === '/api/machine/frame') return json(res, 200, env.frame);
@@ -2192,6 +2214,7 @@ export async function createMockServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/jog/stop') {
         const body = await readJson(req);
         const emergency = body.emergency === true;
+        abortMockManualMove(emergency ? 'stop' : 'jog-stop');
         if (emergency) {
           env.marlin.execute('M410', { priority: true });
           env.marlin.execute('M5', { priority: true });
@@ -2224,18 +2247,24 @@ export async function createMockServer(options = {}) {
           return json(res, 409, { ok: false, error: 'saved jog Z is not available at the current Z position' });
         }
         const targetZ = env.jog.originalZ;
-        for (const command of ['G90', `G0 Z${targetZ.toFixed(3)} F${env.jog.zFeedMax}`, 'G90']) {
-          const result = env.marlin.execute(command, { priority: true });
-          if (!result.ok) return json(res, 400, { ok: false, error: result.error });
-          env.jog.lastCommand = command;
+        const restoreRes = await runMockManualMove({
+          source: 'restore-z',
+          segments: [
+            { command: 'G90', feedMmMin: env.jog.zFeedMax },
+            { command: `G0 Z${targetZ.toFixed(3)} F${env.jog.zFeedMax}`, to: { z: targetZ }, feedMmMin: env.jog.zFeedMax },
+            { command: 'G90', feedMmMin: env.jog.zFeedMax },
+          ],
+        });
+        if (!restoreRes.ok) return json(res, 400, { ok: false, error: restoreRes.error });
+        if (!restoreRes.stopped) {
+          env.jog.zRestoreAvailable = false;
+          env.jog.zLiftedForJog = false;
+          env.jog.commandedWorkZ = targetZ;
+          env.jog.commandedPositionCaptured = true;
+          env.jog.originalZ = null;
+          env.jog.safeLiftWorkZ = null;
         }
-        env.jog.zRestoreAvailable = false;
-        env.jog.zLiftedForJog = false;
-        env.jog.commandedWorkZ = targetZ;
-        env.jog.commandedPositionCaptured = true;
-        env.jog.originalZ = null;
-        env.jog.safeLiftWorkZ = null;
-        return json(res, 200, { ...env.jog, heartbeatAgeMs: 0 });
+        return json(res, 200, { ...env.jog, heartbeatAgeMs: 0, stopped: Boolean(restoreRes.stopped) });
       }
       if (req.method === 'POST' && (pathname === '/api/jog/step' || pathname === '/api/jog/goto')) {
         if (['PREPARING_SAFE_Z', 'JOGGING', 'STOPPING'].includes(env.jog.state)) {
@@ -2252,8 +2281,8 @@ export async function createMockServer(options = {}) {
         const safeJog = body.safeJog !== false;
         const xyFeedMax = Math.max(600, Math.min(6000, Number(body.xyFeedMax ?? 3000)));
         const zFeedMax = Math.max(20, Math.min(800, Number(body.zFeedMax ?? 400)));
-        const applySafeLift = async (needsXyLift) => {
-          if (!safeJog || !needsXyLift) return null;
+        const buildSafeLiftSegments = async (needsXyLift) => {
+          if (!safeJog || !needsXyLift) return { error: null, segments: [], lifted: false };
           if (body.jobPath) {
             const job = JSON.parse(await env.sd.readText(body.jobPath));
             const projectSafeZ = migrateProjectSafeZ(job);
@@ -2262,13 +2291,13 @@ export async function createMockServer(options = {}) {
             if (!projectSafeZ.resolved || !env.frame.trusted || !env.frame.workZeroValid ||
                 Math.abs(Number(body.safeWorkZ) - expectedWorkZ) > 0.001 ||
                 Math.abs(Number(body.safeLiftZ) - expectedMachineZ) > 0.001) {
-              return { status: 409, error: 'safe jog does not match reachable project Safe Z' };
+              return { error: { status: 409, error: 'safe jog does not match reachable project Safe Z' }, segments: [], lifted: false };
             }
           }
           const requestedSafeLiftZ = Number(body.safeLiftZ ?? env.marlin.machine.zMax);
           if (!Number.isFinite(requestedSafeLiftZ) ||
               requestedSafeLiftZ < env.marlin.machine.zMin || requestedSafeLiftZ > env.marlin.machine.zMax) {
-            return { status: 400, error: 'safe jog machine Z is outside the current machine limits' };
+            return { error: { status: 400, error: 'safe jog machine Z is outside the current machine limits' }, segments: [], lifted: false };
           }
           const continuePendingRestore = env.jog.zRestoreAvailable && Number.isFinite(env.jog.originalZ);
           if (!continuePendingRestore && !Number.isFinite(env.jog.originalZ)) {
@@ -2276,18 +2305,23 @@ export async function createMockServer(options = {}) {
           }
           env.jog.safeJog = true;
           env.jog.safeLiftZ = requestedSafeLiftZ;
-          for (const command of ['M5', 'G90', `G53 G0 Z${requestedSafeLiftZ.toFixed(3)} F${zFeedMax}`, 'G90']) {
-            const result = env.marlin.execute(command, { priority: true, allowMachineCoordinates: command.startsWith('G53 ') });
-            if (!result.ok) {
-              env.jog.lastError = result.error;
-              return { status: 400, error: result.error };
-            }
-            env.jog.lastCommand = command;
-          }
-          env.jog.safeLiftWorkZ = env.marlin.position.z;
-          env.jog.zLiftedForJog = true;
-          env.jog.zChangedDuringJog = false;
-          return null;
+          const safeLiftWorkZ = env.marlin.position.z + (requestedSafeLiftZ - env.marlin.machinePosition.z);
+          return {
+            error: null,
+            lifted: true,
+            safeLiftWorkZ,
+            segments: [
+              { command: 'M5', feedMmMin: zFeedMax },
+              { command: 'G90', feedMmMin: zFeedMax },
+              {
+                command: `G53 G0 Z${requestedSafeLiftZ.toFixed(3)} F${zFeedMax}`,
+                allowMachineCoordinates: true,
+                to: { z: safeLiftWorkZ },
+                feedMmMin: zFeedMax,
+              },
+              { command: 'G90', feedMmMin: zFeedMax },
+            ],
+          };
         };
 
         if (pathname === '/api/jog/step') {
@@ -2310,38 +2344,54 @@ export async function createMockServer(options = {}) {
               return json(res, 400, { ok: false, error: 'step target is outside the current machine limits' });
             }
           }
-          const liftError = await applySafeLift((hasX || hasY) && !hasZ);
-          if (liftError) return json(res, liftError.status, { ok: false, error: liftError.error });
+          const liftPlan = await buildSafeLiftSegments((hasX || hasY) && !hasZ);
+          if (liftPlan.error) return json(res, liftPlan.error.status, { ok: false, error: liftPlan.error.error });
           if (hasZ) {
             env.jog.zChangedDuringJog = true;
             env.jog.zRestoreAvailable = false;
             env.jog.zLiftedForJog = false;
+          } else if (liftPlan.lifted) {
+            env.jog.safeLiftWorkZ = liftPlan.safeLiftWorkZ;
+            env.jog.zLiftedForJog = true;
+            env.jog.zChangedDuringJog = false;
           }
-          const moveCmd = `G1${hasX ? ` X${dx.toFixed(3)}` : ''}${hasY ? ` Y${dy.toFixed(3)}` : ''}${hasZ ? ` Z${dz.toFixed(3)}` : ''} F${(hasX || hasY) ? xyFeedMax : zFeedMax}`;
-          for (const command of ['G21', 'G91', moveCmd, 'G90']) {
-            const result = env.marlin.execute(command, { priority: true });
-            if (!result.ok) {
-              env.marlin.execute('G90', { priority: true });
-              env.jog.lastError = result.error;
-              return json(res, 400, { ok: false, error: result.error });
-            }
-            env.jog.lastCommand = command;
+          const stepFeed = (hasX || hasY) ? xyFeedMax : zFeedMax;
+          const moveCmd = `G1${hasX ? ` X${dx.toFixed(3)}` : ''}${hasY ? ` Y${dy.toFixed(3)}` : ''}${hasZ ? ` Z${dz.toFixed(3)}` : ''} F${stepFeed}`;
+          const targetZ = liftPlan.lifted ? liftPlan.safeLiftWorkZ + dz : env.marlin.position.z + dz;
+          const stepSegments = [
+            ...liftPlan.segments,
+            { command: 'G21', feedMmMin: stepFeed },
+            { command: 'G91', feedMmMin: stepFeed },
+            {
+              command: moveCmd,
+              to: {
+                x: env.marlin.position.x + dx,
+                y: env.marlin.position.y + dy,
+                z: targetZ,
+              },
+              feedMmMin: stepFeed,
+            },
+            { command: 'G90', feedMmMin: stepFeed },
+          ];
+          const moveResult = await runMockManualMove({ source: 'step', segments: stepSegments });
+          if (!moveResult.ok) {
+            env.marlin.execute('G90', { priority: true });
+            env.jog.lastError = moveResult.error;
+            return json(res, 400, { ok: false, error: moveResult.error });
           }
           env.jog.xyFeedMax = xyFeedMax;
           env.jog.zFeedMax = zFeedMax;
-          env.jog.xyFeedMax = xyFeedMax;
-        env.jog.zFeedMax = zFeedMax;
-        env.jog.commandedWorkX = env.marlin.position.x;
+          env.jog.commandedWorkX = env.marlin.position.x;
           env.jog.commandedWorkY = env.marlin.position.y;
           env.jog.commandedWorkZ = env.marlin.position.z;
           env.jog.commandedPositionCaptured = true;
-          env.jog.zRestoreAvailable = Boolean(safeJog && (hasX || hasY) && !hasZ && env.jog.zLiftedForJog && Number.isFinite(env.jog.originalZ));
+          env.jog.zRestoreAvailable = Boolean(!moveResult.stopped && safeJog && (hasX || hasY) && !hasZ && env.jog.zLiftedForJog && Number.isFinite(env.jog.originalZ));
           env.jog.lastError = '';
           env.jog.lastUpdateAt = Date.now();
           syncMockFrame(env);
           triggerStateSliceChange('machine', mockMachineSlice());
           triggerStateSliceChange('jog', { ...env.jog });
-          return json(res, 200, { ...env.jog, heartbeatAgeMs: 0 });
+          return json(res, 200, { ...env.jog, heartbeatAgeMs: 0, stopped: Boolean(moveResult.stopped) });
         }
 
         // POST /api/jog/goto
@@ -2364,32 +2414,58 @@ export async function createMockServer(options = {}) {
           }
         }
         const hasXy = hasX || hasY;
-        const liftError = await applySafeLift(hasXy);
-        if (liftError) return json(res, liftError.status, { ok: false, error: liftError.error });
-        const currentWorkZ = Number(env.marlin.position.z);
+        const liftPlan = await buildSafeLiftSegments(hasXy);
+        if (liftPlan.error) return json(res, liftPlan.error.status, { ok: false, error: liftPlan.error.error });
+        if (liftPlan.lifted) {
+          env.jog.safeLiftWorkZ = liftPlan.safeLiftWorkZ;
+          env.jog.zLiftedForJog = true;
+          env.jog.zChangedDuringJog = false;
+        }
+        const currentWorkZ = liftPlan.lifted ? liftPlan.safeLiftWorkZ : Number(env.marlin.position.z);
         const raiseZFirst = !safeJog && hasXy && hasZ && Number.isFinite(currentWorkZ) && tz > currentWorkZ + 0.001;
-        const commands = ['G21', 'G90'];
-        const xyCmd = hasXy ? `G0${hasX ? ` X${tx.toFixed(3)}` : ''}${hasY ? ` Y${ty.toFixed(3)}` : ''} F${xyFeedMax}` : null;
-        const zCmd = hasZ ? `G0 Z${tz.toFixed(3)} F${zFeedMax}` : null;
+        const gotoSegments = [
+          ...liftPlan.segments,
+          { command: 'G21', feedMmMin: xyFeedMax },
+          { command: 'G90', feedMmMin: xyFeedMax },
+        ];
+        const xySeg = hasXy
+          ? {
+              command: `G0${hasX ? ` X${tx.toFixed(3)}` : ''}${hasY ? ` Y${ty.toFixed(3)}` : ''} F${xyFeedMax}`,
+              to: {
+                ...(hasX ? { x: tx } : {}),
+                ...(hasY ? { y: ty } : {}),
+                ...(raiseZFirst && hasZ ? { z: tz } : { z: currentWorkZ }),
+              },
+              feedMmMin: xyFeedMax,
+            }
+          : null;
+        const zSeg = hasZ
+          ? {
+              command: `G0 Z${tz.toFixed(3)} F${zFeedMax}`,
+              to: {
+                ...(!raiseZFirst && hasX ? { x: tx } : {}),
+                ...(!raiseZFirst && hasY ? { y: ty } : {}),
+                z: tz,
+              },
+              feedMmMin: zFeedMax,
+            }
+          : null;
         if (raiseZFirst) {
-          if (zCmd) commands.push(zCmd);
-          if (xyCmd) commands.push(xyCmd);
+          if (zSeg) gotoSegments.push(zSeg);
+          if (xySeg) gotoSegments.push(xySeg);
         } else {
-          if (xyCmd) commands.push(xyCmd);
-          if (zCmd) commands.push(zCmd);
+          if (xySeg) gotoSegments.push(xySeg);
+          if (zSeg) gotoSegments.push(zSeg);
         }
         if (hasZ) {
           env.jog.zChangedDuringJog = true;
           env.jog.zRestoreAvailable = false;
           env.jog.zLiftedForJog = false;
         }
-        for (const command of commands) {
-          const result = env.marlin.execute(command, { priority: true });
-          if (!result.ok) {
-            env.jog.lastError = result.error;
-            return json(res, 400, { ok: false, error: result.error });
-          }
-          env.jog.lastCommand = command;
+        const moveResult = await runMockManualMove({ source: 'goto', segments: gotoSegments });
+        if (!moveResult.ok) {
+          env.jog.lastError = moveResult.error;
+          return json(res, 400, { ok: false, error: moveResult.error });
         }
         env.jog.xyFeedMax = xyFeedMax;
         env.jog.zFeedMax = zFeedMax;
@@ -2397,13 +2473,13 @@ export async function createMockServer(options = {}) {
         env.jog.commandedWorkY = env.marlin.position.y;
         env.jog.commandedWorkZ = env.marlin.position.z;
         env.jog.commandedPositionCaptured = true;
-        env.jog.zRestoreAvailable = Boolean(safeJog && hasXy && !hasZ && env.jog.zLiftedForJog && Number.isFinite(env.jog.originalZ));
+        env.jog.zRestoreAvailable = Boolean(!moveResult.stopped && safeJog && hasXy && !hasZ && env.jog.zLiftedForJog && Number.isFinite(env.jog.originalZ));
         env.jog.lastError = '';
         env.jog.lastUpdateAt = Date.now();
         syncMockFrame(env);
         triggerStateSliceChange('machine', mockMachineSlice());
         triggerStateSliceChange('jog', { ...env.jog });
-        return json(res, 200, { ...env.jog, heartbeatAgeMs: 0 });
+        return json(res, 200, { ...env.jog, heartbeatAgeMs: 0, stopped: Boolean(moveResult.stopped) });
       }
       if (pathname.startsWith('/api/')) return json(res, 501, { ok: false, error: `Mock API not implemented: ${pathname}` });
       if (req.method !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' });
@@ -2766,6 +2842,254 @@ export async function createMockServer(options = {}) {
       }
     }
   }
+
+  function broadcastMockEvent(channel, data) {
+    for (const socket of wsClients) {
+      const cs = wsClientStates.get(socket);
+      if (cs && cs.handshakeComplete && !socket.destroyed) {
+        sendMockWsPacket(socket, 'event', { channel, data });
+      }
+    }
+  }
+
+  let activeManualMove = null;
+  let lastManualMoveStoppedAt = 0;
+
+  function computeMoveDurationMs(from, to, feedMmMin) {
+    const dist = Math.hypot(
+      (Number(to?.x) || 0) - (Number(from?.x) || 0),
+      (Number(to?.y) || 0) - (Number(from?.y) || 0),
+      (Number(to?.z) || 0) - (Number(from?.z) || 0),
+    );
+    if (dist < 0.0005) return 0;
+    const speedMmS = Math.max(1, (Number(feedMmMin) || 3000) / 60);
+    return Math.max(120, Math.round((dist / speedMmS) * 1000));
+  }
+
+  function applyInterpolatedWorkPosition(workPos, backend = env.marlin) {
+    const cur = backend.position;
+    const dx = workPos.x - cur.x;
+    const dy = workPos.y - cur.y;
+    const dz = workPos.z - cur.z;
+    if (backend.machinePosition) {
+      backend.machinePosition = {
+        x: Number((backend.machinePosition.x + dx).toFixed(3)),
+        y: Number((backend.machinePosition.y + dy).toFixed(3)),
+        z: Number((backend.machinePosition.z + dz).toFixed(3)),
+      };
+    }
+  }
+
+  function abortMockManualMove(reason = 'stop') {
+    if (!activeManualMove) return false;
+    const move = activeManualMove;
+    activeManualMove = null;
+    lastManualMoveStoppedAt = Date.now();
+    if (move.stepTimer) clearTimeout(move.stepTimer);
+    if (move.tickInterval) clearInterval(move.tickInterval);
+    let stoppedWork = { ...env.marlin.position };
+    if (move.currentSegment) {
+      const seg = move.currentSegment;
+      const t = Math.max(0, Math.min(1, (Date.now() - seg.startMs) / Math.max(1, seg.durationMs)));
+      stoppedWork = {
+        x: seg.from.x + (seg.to.x - seg.from.x) * t,
+        y: seg.from.y + (seg.to.y - seg.from.y) * t,
+        z: seg.from.z + (seg.to.z - seg.from.z) * t,
+      };
+      applyInterpolatedWorkPosition(stoppedWork);
+    }
+    env.marlin.execute('M410', { priority: true });
+    env.marlin.execute('M5', { priority: true });
+    env.marlin.execute('G90', { priority: true });
+    env.jog.state = 'IDLE';
+    env.jog.commandedWorkX = stoppedWork.x;
+    env.jog.commandedWorkY = stoppedWork.y;
+    env.jog.commandedWorkZ = stoppedWork.z;
+    env.jog.commandedPositionCaptured = true;
+    env.jog.zRestoreAvailable = false;
+    env.jog.lastCommand = 'M5';
+    env.jog.lastUpdateAt = Date.now();
+    syncMockFrame(env);
+    triggerStateSliceChange('machine', mockMachineSlice());
+    triggerStateSliceChange('jog', { ...env.jog });
+    broadcastMockEvent('move', {
+      status: 'stopped',
+      source: reason,
+      position: { ...stoppedWork },
+    });
+    move.resolve({ ok: true, stopped: true, position: stoppedWork });
+    return true;
+  }
+
+  async function runMockManualMove({ source, segments, backend = env.marlin }) {
+    if (!env.runner?.realisticTestMotionTiming) {
+      for (const seg of segments) {
+        const from = { ...env.marlin.position };
+        const result = backend.execute(seg.command, {
+          priority: true,
+          allowMachineCoordinates: Boolean(seg.allowMachineCoordinates),
+        });
+        if (!result.ok) return { ok: false, error: result.error };
+        env.jog.lastCommand = seg.command;
+        const to = { ...env.marlin.position };
+        const durationMs = computeMoveDurationMs(from, to, seg.feedMmMin);
+        if (durationMs > 0) {
+          broadcastMockEvent('move', {
+            status: 'moving',
+            source,
+            from,
+            to,
+            feedMmMin: Number(seg.feedMmMin) || 3000,
+            durationMs,
+          });
+        }
+      }
+      syncMockFrame(env);
+      broadcastMockEvent('move', {
+        status: 'settled',
+        source,
+        position: { ...env.marlin.position },
+      });
+      return { ok: true, stopped: false };
+    }
+
+    env.jog.state = 'JOGGING';
+    env.jog.lastUpdateAt = Date.now();
+    triggerStateSliceChange('jog', { ...env.jog });
+
+    return new Promise((resolve) => {
+      const moveState = {
+        stepTimer: null,
+        tickInterval: null,
+        currentSegment: null,
+        resolve,
+      };
+      activeManualMove = moveState;
+      let segIndex = 0;
+
+      const finishMove = () => {
+        if (activeManualMove !== moveState) return;
+        activeManualMove = null;
+        if (moveState.stepTimer) clearTimeout(moveState.stepTimer);
+        if (moveState.tickInterval) clearInterval(moveState.tickInterval);
+        env.jog.state = 'IDLE';
+        env.jog.commandedWorkX = env.marlin.position.x;
+        env.jog.commandedWorkY = env.marlin.position.y;
+        env.jog.commandedWorkZ = env.marlin.position.z;
+        env.jog.commandedPositionCaptured = true;
+        env.jog.lastUpdateAt = Date.now();
+        syncMockFrame(env);
+        triggerStateSliceChange('machine', mockMachineSlice());
+        triggerStateSliceChange('jog', { ...env.jog });
+        broadcastMockEvent('move', {
+          status: 'settled',
+          source,
+          position: { ...env.marlin.position },
+        });
+        resolve({ ok: true, stopped: false });
+      };
+
+      const failMove = (error) => {
+        if (activeManualMove !== moveState) return;
+        activeManualMove = null;
+        if (moveState.stepTimer) clearTimeout(moveState.stepTimer);
+        if (moveState.tickInterval) clearInterval(moveState.tickInterval);
+        env.jog.state = 'IDLE';
+        env.jog.lastError = error;
+        env.jog.lastUpdateAt = Date.now();
+        syncMockFrame(env);
+        triggerStateSliceChange('jog', { ...env.jog });
+        resolve({ ok: false, error });
+      };
+
+      const runNextSegment = () => {
+        if (activeManualMove !== moveState) return;
+        if (segIndex >= segments.length) {
+          finishMove();
+          return;
+        }
+        const seg = segments[segIndex++];
+        const from = { ...env.marlin.position };
+        const target = {
+          x: Number.isFinite(Number(seg.to?.x)) ? Number(seg.to.x) : from.x,
+          y: Number.isFinite(Number(seg.to?.y)) ? Number(seg.to.y) : from.y,
+          z: Number.isFinite(Number(seg.to?.z)) ? Number(seg.to.z) : from.z,
+        };
+        const durationMs = computeMoveDurationMs(from, target, seg.feedMmMin);
+        if (durationMs <= 0) {
+          const result = backend.execute(seg.command, {
+            priority: true,
+            allowMachineCoordinates: Boolean(seg.allowMachineCoordinates),
+          });
+          if (!result.ok) {
+            failMove(result.error);
+            return;
+          }
+          env.jog.lastCommand = seg.command;
+          runNextSegment();
+          return;
+        }
+
+        const startMs = Date.now();
+        moveState.currentSegment = { from, to: target, startMs, durationMs };
+        broadcastMockEvent('move', {
+          status: 'moving',
+          source,
+          from,
+          to: target,
+          feedMmMin: Number(seg.feedMmMin) || 3000,
+          durationMs,
+        });
+
+        moveState.tickInterval = setInterval(() => {
+          if (activeManualMove !== moveState) return;
+          const t = Math.max(0, Math.min(1, (Date.now() - startMs) / durationMs));
+          applyInterpolatedWorkPosition({
+            x: from.x + (target.x - from.x) * t,
+            y: from.y + (target.y - from.y) * t,
+            z: from.z + (target.z - from.z) * t,
+          });
+          syncMockFrame(env);
+          triggerStateSliceChange('machine', mockMachineSlice());
+        }, 100);
+
+        moveState.stepTimer = setTimeout(() => {
+          if (activeManualMove !== moveState) return;
+          if (moveState.tickInterval) {
+            clearInterval(moveState.tickInterval);
+            moveState.tickInterval = null;
+          }
+          // Restore exact pre-segment position before executing Marlin command so
+          // relative (G91) or machine (G53) commands do not double-apply deltas.
+          applyInterpolatedWorkPosition(from);
+          const result = backend.execute(seg.command, {
+            priority: true,
+            allowMachineCoordinates: Boolean(seg.allowMachineCoordinates),
+          });
+          if (!result.ok) {
+            failMove(result.error);
+            return;
+          }
+          env.jog.lastCommand = seg.command;
+          moveState.currentSegment = null;
+          syncMockFrame(env);
+          triggerStateSliceChange('machine', mockMachineSlice());
+          runNextSegment();
+        }, durationMs);
+      };
+
+      runNextSegment();
+    });
+  }
+
+  server.on('close', () => {
+    if (activeManualMove) {
+      if (activeManualMove.stepTimer) clearTimeout(activeManualMove.stepTimer);
+      if (activeManualMove.tickInterval) clearInterval(activeManualMove.tickInterval);
+      activeManualMove.resolve({ ok: false, stopped: true, error: 'server closed' });
+      activeManualMove = null;
+    }
+  });
 
   server.on('upgrade', (req, socket) => {
     const url = new URL(req.url || '/', 'http://localhost');

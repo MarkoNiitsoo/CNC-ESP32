@@ -1,4 +1,19 @@
 # Progress
+## 2026-12-03 - Controller-Authoritative WebSocket `move` Events & Mid-Flight Stop
+
+- `dev/mock-server.mjs`:
+  - Added `broadcastMockEvent(channel, data)`, `computeMoveDurationMs()`, `applyInterpolatedWorkPosition()`, `abortMockManualMove()`, and `runMockManualMove()` supporting timed real-time segment execution (`env.runner.realisticTestMotionTiming`) with `100ms` interpolated `machine` slice ticks and WS `event: move` (`moving` / `settled` / `stopped`) broadcasts, while preserving fast synchronous execution for unit tests.
+  - Wired `runMockManualMove` into `/api/jog/step`, `/api/jog/goto`, `/api/jog/restore-z`, and `/api/work-zero/goto`, and wired `abortMockManualMove` into `safety.stop`, `job.stop`, `/api/job/stop`, `/api/jog/stop`, and server `close`.
+- `src/main.cpp`:
+  - Added `broadcastMoveStartEvent()` and `broadcastMoveEndEvent()` emitting `type: "event", channel: "move"` to all handshaked WS clients and flushing `telemetrySocket.loop()` before `M400` waits.
+  - Wired `move` broadcasts into `handleJogStep()`, `handleJogGoto()`, `restoreJogZNow()`, `finishJogSingleMove()`, and `stopJogInternal(true)` (with best-effort `M114` read after `M410`/`M5`).
+- `www/machine-bar.js`, `www/preview.js`:
+  - Removed client-side predictive move animations and remote-move guessing (`currentWorkPositionForAnimation`, `dispatchJogMoveAnimation`, `cnc-jog-goto-start`, `cnc-jog-goto-cancel`, `cnc-jog-motion-animation`, `jogMotionAnimating`, `animateJogMoveSequence`, `originShiftOnly` remote inference).
+  - Subscribed both `machine-bar.js` (`activeServerMove` -> translucent `#mb-stop` visibility) and `preview.js` (`handleMoveTelemetry`) directly to `window.CncTelemetry.subscribe('move', ...)`.
+- `test/ui/machine-controls.test.mjs`, `test/mock/mock-server.test.mjs`:
+  - Updated UI test to assert `CncTelemetry.subscribe('move', ...)` without client-side predictive animation; added timed `realisticTestMotionTiming: true` test verifying passive WS `move` `moving` -> mid-flight `POST /api/job/stop` -> `move` `stopped` at intermediate coordinates.
+- Verified: `npm test` **103/103 files (989/989 tests) PASSED**, `pio test -e native` **57/57 PASSED**, `pio run -e esp32cam` **SUCCESS**, and live 2-client `390×844` browser verification confirmed passive Client B animates, shows `#mb-stop`, and holding `#mb-stop` on Client B halts both clients mid-flight at `X 32.10 Y 32.10 Z 0.00` with `0` console/HTTP errors.
+
 ## 2026-12-03 - Synchronize Jog/Goto Toolpath Animation Across All Connected Clients
 
 - `www/preview.js`:

@@ -2874,6 +2874,54 @@ bool sendClientEvent(uint8_t client, const char *channel, const String &dataJson
   return false;
 }
 
+void broadcastMoveStartEvent(const char *source,
+                             float fromX, float fromY, float fromZ,
+                             float toX, float toY, float toZ,
+                             float feedMmMin) {
+  if (!isfinite(fromX) || !isfinite(fromY) || !isfinite(fromZ) ||
+      !isfinite(toX) || !isfinite(toY) || !isfinite(toZ)) {
+    return;
+  }
+  const float dx = toX - fromX;
+  const float dy = toY - fromY;
+  const float dz = toZ - fromZ;
+  const float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+  if (dist < 0.0005f) return;
+  const float speedMmS = fmaxf(1.0f, (isfinite(feedMmMin) && feedMmMin > 0.0f ? feedMmMin : 3000.0f) / 60.0f);
+  const uint32_t durationMs = max<uint32_t>(80, static_cast<uint32_t>(roundf((dist / speedMmS) * 1000.0f)));
+
+  String data = "{\"status\":\"moving\",\"source\":\"";
+  data += jsonEscape(source ? source : "jog");
+  data += "\",\"from\":{\"x\":" + String(fromX, 3) + ",\"y\":" + String(fromY, 3) + ",\"z\":" + String(fromZ, 3);
+  data += "},\"to\":{\"x\":" + String(toX, 3) + ",\"y\":" + String(toY, 3) + ",\"z\":" + String(toZ, 3);
+  data += "},\"feedMmMin\":" + String(isfinite(feedMmMin) ? feedMmMin : 3000.0f, 1);
+  data += ",\"durationMs\":" + String(durationMs) + "}";
+
+  const uint32_t activeRev = getStagedStateRevision();
+  for (uint8_t c = 0; c < WEBSOCKETS_SERVER_CLIENT_MAX; ++c) {
+    sendClientEvent(c, "move", data, activeRev);
+  }
+  telemetrySocket.loop();
+}
+
+void broadcastMoveEndEvent(const char *status, const char *source, float x, float y, float z) {
+  String data = "{\"status\":\"";
+  data += jsonEscape(status ? status : "settled");
+  data += "\",\"source\":\"";
+  data += jsonEscape(source ? source : "jog");
+  data += "\"";
+  if (isfinite(x) && isfinite(y) && isfinite(z)) {
+    data += ",\"position\":{\"x\":" + String(x, 3) + ",\"y\":" + String(y, 3) + ",\"z\":" + String(z, 3) + "}";
+  }
+  data += "}";
+
+  const uint32_t activeRev = getStagedStateRevision();
+  for (uint8_t c = 0; c < WEBSOCKETS_SERVER_CLIENT_MAX; ++c) {
+    sendClientEvent(c, "move", data, activeRev);
+  }
+  telemetrySocket.loop();
+}
+
 String buildSystemBaseJson() {
   String patchJson = "{\"bootId\":\"esp-";
   patchJson += bootSessionId;
@@ -5773,6 +5821,18 @@ void stopJogInternal(bool emergencyStop) {
     sendJogCommand("M410");
     sendJogCommand("M5");
     sendJogCommand("G90");
+    float sx = marlinPosition.valid ? marlinPosition.x : NAN;
+    float sy = marlinPosition.valid ? marlinPosition.y : NAN;
+    float sz = marlinPosition.valid ? marlinPosition.z : NAN;
+    const String m114 = sendJogCommandForResponse("M114", 250);
+    float px = NAN, py = NAN, pz = NAN;
+    if (parseAxisFromM114(m114, 'X', px) &&
+        parseAxisFromM114(m114, 'Y', py) &&
+        parseAxisFromM114(m114, 'Z', pz)) {
+      sx = px;
+      sy = py;
+      sz = pz;
+    }
     invalidateMachineFrame(FrameInvalidationScope::Full, FrameInvalidationReason::JogQuickstop);
     jogStatus.commandedPositionCaptured = false;
     jogStatus.pendingMoveAcks = 0;
@@ -5782,6 +5842,7 @@ void stopJogInternal(bool emergencyStop) {
     jogStatus.zRestoreAvailable = false;
     jogStatus.state = JogState::Idle;
     touchJogStatus();
+    broadcastMoveEndEvent("stopped", "stop", sx, sy, sz);
     return;
   }
 
@@ -6081,8 +6142,11 @@ bool restoreJogZNow(String &error) {
   }
 
   jogStatus.zRestoreAvailable = false;
+  const float fromX = marlinPosition.valid ? marlinPosition.x : 0.0f;
+  const float fromY = marlinPosition.valid ? marlinPosition.y : 0.0f;
   sendJogCommand("G90");
   sendJogCommand("G0 Z" + String(jogStatus.originalZ, 3) + " F" + String(jogStatus.zFeedMax, 0));
+  broadcastMoveStartEvent("restore-z", fromX, fromY, currentZ, fromX, fromY, jogStatus.originalZ, jogStatus.zFeedMax);
   const String finishResponse = sendJogCommandForResponse("M400", 120000);
   sendJogCommand("G90");
   if (!responseContainsToken(finishResponse, "ok") || responseContainsToken(finishResponse, "Error:")) {
@@ -6091,6 +6155,12 @@ bool restoreJogZNow(String &error) {
     touchJogStatus();
     return false;
   }
+  const String finalM114 = sendJogCommandForResponse("M114", 300);
+  float finalX = fromX, finalY = fromY, finalZ = jogStatus.originalZ;
+  parseAxisFromM114(finalM114, 'X', finalX);
+  parseAxisFromM114(finalM114, 'Y', finalY);
+  parseAxisFromM114(finalM114, 'Z', finalZ);
+  broadcastMoveEndEvent("settled", "restore-z", finalX, finalY, finalZ);
   jogStatus.zLiftedForJog = false;
   jogStatus.commandedWorkZ = jogStatus.originalZ;
   jogStatus.commandedPositionCaptured = true;
@@ -11163,14 +11233,14 @@ bool checkJogResponseOk(const String &response, const String &failMessage, Strin
   return true;
 }
 
-bool finishJogSingleMove(String &error) {
+bool finishJogSingleMove(String &error, const char *source = "jog") {
   const String waitResponse = sendJogCommandForResponse("M400", 120000);
   if (!checkJogResponseOk(waitResponse, "Marlin did not confirm move completion", error)) {
     return false;
   }
   const String m114Response = sendJogCommandForResponse("M114", 300);
   jogStatus.lastM114 = m114Response;
-  float x = 0.0f, y = 0.0f, z = 0.0f;
+  float x = NAN, y = NAN, z = NAN;
   if (parseAxisFromM114(m114Response, 'X', x) &&
       parseAxisFromM114(m114Response, 'Y', y) &&
       parseAxisFromM114(m114Response, 'Z', z)) {
@@ -11178,6 +11248,9 @@ bool finishJogSingleMove(String &error) {
     jogStatus.commandedWorkY = y;
     jogStatus.commandedWorkZ = z;
     jogStatus.commandedPositionCaptured = true;
+    broadcastMoveEndEvent("settled", source, x, y, z);
+  } else {
+    broadcastMoveEndEvent("settled", source, NAN, NAN, NAN);
   }
   jogStatus.lastError = "";
   touchJogStatus();
@@ -11247,6 +11320,10 @@ void handleJogStep() {
   if (hasZ) cmd += " Z" + String(dz, 3);
   cmd += " F" + String(hasXy ? xyFeedMax : zFeedMax, 0);
 
+  const float fromX = marlinPosition.valid ? marlinPosition.x : NAN;
+  const float fromY = marlinPosition.valid ? marlinPosition.y : NAN;
+  const float fromZ = marlinPosition.valid ? marlinPosition.z : NAN;
+
   const String moveResponse = sendJogCommandForResponse(cmd, 15000);
   const String absResponse = sendJogCommandForResponse("G90", 300);
   if (!checkJogResponseOk(moveResponse, "Marlin rejected step move: " + cmd, error) ||
@@ -11257,7 +11334,9 @@ void handleJogStep() {
     return;
   }
 
-  if (!finishJogSingleMove(error)) {
+  broadcastMoveStartEvent("step", fromX, fromY, fromZ, fromX + dx, fromY + dy, fromZ + dz, hasXy ? xyFeedMax : zFeedMax);
+
+  if (!finishJogSingleMove(error, "step")) {
     jogStatus.lastError = error;
     touchJogStatus();
     sendJsonError(502, error);
@@ -11322,11 +11401,16 @@ void handleJogGoto() {
     return;
   }
 
-  float currentWorkZ = marlinPosition.valid ? marlinPosition.z : NAN;
-  if (!safeJog && hasXy && hasZ && !isfinite(currentWorkZ)) {
+  float curX = marlinPosition.valid ? marlinPosition.x : NAN;
+  float curY = marlinPosition.valid ? marlinPosition.y : NAN;
+  float curZ = marlinPosition.valid ? marlinPosition.z : NAN;
+  if ((!isfinite(curX) || !isfinite(curY) || !isfinite(curZ)) || (!safeJog && hasXy && hasZ && !isfinite(curZ))) {
     const String m114 = sendJogCommandForResponse("M114", 300);
-    parseAxisFromM114(m114, 'Z', currentWorkZ);
+    parseAxisFromM114(m114, 'X', curX);
+    parseAxisFromM114(m114, 'Y', curY);
+    parseAxisFromM114(m114, 'Z', curZ);
   }
+  const float currentWorkZ = curZ;
   const bool raiseZFirst = !safeJog && hasXy && hasZ && isfinite(currentWorkZ) && z > currentWorkZ + 0.001f;
 
   auto runXyMove = [&]() -> bool {
@@ -11341,6 +11425,11 @@ void handleJogGoto() {
       sendJsonError(502, error);
       return false;
     }
+    const float nextX = hasX ? x : curX;
+    const float nextY = hasY ? y : curY;
+    broadcastMoveStartEvent("goto", curX, curY, curZ, nextX, nextY, curZ, xyFeedMax);
+    curX = nextX;
+    curY = nextY;
     return true;
   };
   auto runZMove = [&]() -> bool {
@@ -11355,6 +11444,8 @@ void handleJogGoto() {
       sendJsonError(502, error);
       return false;
     }
+    broadcastMoveStartEvent("goto", curX, curY, curZ, curX, curY, z, zFeedMax);
+    curZ = z;
     return true;
   };
   auto waitBetweenAxes = [&](const char *msg) -> bool {
@@ -11374,7 +11465,7 @@ void handleJogGoto() {
     if (!runXyMove() || !waitBetweenAxes("Marlin did not finish XY move before Z") || !runZMove()) return;
   }
 
-  if (!finishJogSingleMove(error)) {
+  if (!finishJogSingleMove(error, "goto")) {
     jogStatus.lastError = error;
     touchJogStatus();
     sendJsonError(502, error);

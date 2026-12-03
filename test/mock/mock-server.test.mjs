@@ -757,6 +757,60 @@ describe('mock HTTP API', () => {
     expect(raiseXyIdx).toBeGreaterThan(raiseZIdx);
   });
 
+  it('broadcasts move events to passive WS clients and halts mid-flight at interpolated coordinates on Stop', async () => {
+    const { base, env } = await start({ realisticTestMotionTiming: true });
+    const clientB = await connectWs(base);
+    const events = [];
+    let latestMachine = null;
+    const waitForEvent = (predicate, timeoutMs = 4000) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for WS event')), timeoutMs);
+      const pump = async () => {
+        while (true) {
+          const msg = await clientB.recv();
+          if (msg.type === 'patch' && msg.patch?.machine) latestMachine = msg.patch.machine;
+          if (msg.type === 'event' && msg.channel === 'move') {
+            events.push(msg.data);
+            if (predicate(msg.data)) {
+              clearTimeout(timer);
+              resolve(msg.data);
+              return;
+            }
+          }
+        }
+      };
+      pump().catch(reject);
+    });
+
+    const moveMovingPromise = waitForEvent((ev) => ev.status === 'moving');
+    const gotoPromise = fetch(`${base}/api/jog/goto`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ x: 300, y: 0, z: 0, safeJog: false, xyFeedMax: 1200, zFeedMax: 400 }),
+    });
+
+    const movingEv = await moveMovingPromise;
+    expect(movingEv.source).toBe('goto');
+    expect(movingEv.to.x).toBeCloseTo(300, 1);
+
+    await new Promise((r) => setTimeout(r, 250));
+    const stopRes = await fetch(`${base}/api/job/stop`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(stopRes.ok).toBe(true);
+
+    const stoppedEv = await waitForEvent((ev) => ev.status === 'stopped');
+    expect(stoppedEv.position.x).toBeGreaterThan(0.5);
+    expect(stoppedEv.position.x).toBeLessThan(299.5);
+    expect(env.jog.state).toBe('IDLE');
+    expect(latestMachine?.position?.work?.x).toBeCloseTo(stoppedEv.position.x, 1);
+
+    const gotoRes = await gotoPromise;
+    expect(gotoRes.ok).toBe(true);
+    const gotoBody = await gotoRes.json();
+    expect(gotoBody.stopped).toBe(true);
+    clientB.close();
+  });
+
   it('restores a saved XYZ origin from Home using Safe Z first', async () => {
     const { base, env } = await start();
     env.marlin.machine.zMax = 70;
