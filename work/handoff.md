@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-17 - Fix Bit Catalog SD Path, Pro-Page CSS & Module Nav Active State
+
+- `www/machine-bar.js`: `activeNavId(pages)` now matches dynamic module `page.href` paths so `Bits`, `Scripts`, and `Designer` highlight correctly in `.bottom-nav`.
+- `esp32cnc-pro`: Moved bit catalog to `/esp32-cnc/catalog/bits.json` (fixing HTTP 400 on SD), restored `.bit-*`/`.script-*`/`.part-*` CSS into `pro_www/pro-pages.css` linked from `bits.html` and `scripts.html`, and deployed the 5 updated UI files to `E:\www\`.
+
 ## 2026-12-17 - Wi-Fi STA Runtime Reconnect, Disable Modem Sleep & Disconnect Logging
 
 - Archived field logs from `66B078F7-C75A53AB` (`E:\logs`) to `.pio-build/field-logs/2026-12-17-kak-cut/`: `/gcode/KAK.gc` completed at `888.8 s`, while client connectivity dropped at `566.7 s` because runtime STA drops never triggered `WiFi.reconnect()` or AP fallback.

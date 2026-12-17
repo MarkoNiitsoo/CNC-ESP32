@@ -466,10 +466,17 @@
     return gcodePath ? `/preview.html?path=${encodeURIComponent(gcodePath)}` : '/#job';
   }
 
-  function activeNavId() {
+  function activeNavId(pages = []) {
     const pathname = window.location.pathname || '/';
     if (pathname.endsWith('/preview.html') || pathname === '/preview') return 'workbench';
     if (pathname.endsWith('/files.html') || pathname === '/files') return 'files';
+    for (const page of pages) {
+      if (typeof page.href !== 'string') continue;
+      const hrefPath = page.href.split(/[?#]/)[0];
+      if (hrefPath && hrefPath !== '/' && (pathname === hrefPath || pathname.endsWith(hrefPath))) {
+        return page.id;
+      }
+    }
     const hash = (window.location.hash || '').slice(1);
     if (hash === 'settings' || hash === 'logs') return 'settings';
     if (hash === 'job') return 'workbench';
@@ -486,12 +493,12 @@
     }
     const pathname = window.location.pathname || '/';
     const isIndex = pathname === '/' || pathname.endsWith('/index.html');
-    const currentId = activeNavId();
     const dynamicModules = window.CncModules?.getNavModules?.();
     const pages = [
       ...CORE_NAV_PAGES,
       ...(Array.isArray(dynamicModules) && dynamicModules.length ? dynamicModules : FALLBACK_MODULE_NAV),
     ].sort((a, b) => (Number(a.order) || 50) - (Number(b.order) || 50));
+    const currentId = activeNavId(pages);
 
     nav.textContent = '';
     pages.forEach((page) => {

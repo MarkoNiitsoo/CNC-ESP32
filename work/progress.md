@@ -1,4 +1,9 @@
 # Progress
+## 2026-12-17 - Fix Bit Catalog SD Path, Pro-Page CSS & Module Nav Active State
+
+- `www/machine-bar.js`: Updated `activeNavId(pages)` in `renderUnifiedNav()` so dynamic module pages (`/bits.html`, `/scripts.html`, `/modules/cam-designer/cam.html`, etc.) highlight their own bottom-nav tab instead of defaulting to `Files`.
+- Companion `esp32cnc-pro` fix: moved `BIT_CATALOG_DIR` / `BIT_CATALOG_PATH` from `/catalog/bits.json` (rejected with HTTP 400 by `kSdRoots` / `handleMkdir`) to `/esp32-cnc/catalog/bits.json`, extracted `.bit-*`/`.script-*`/`.part-*` CSS from `backup/monolith-2026-12-03` into `pro_www/pro-pages.css`, and linked it from `bits.html` and `scripts.html`.
+
 ## 2026-12-17 - Wi-Fi STA Runtime Reconnect, Disable Modem Sleep & Disconnect Logging
 
 - Field logs from `66B078F7-C75A53AB` (archived to `.pio-build/field-logs/2026-12-17-kak-cut/`) confirmed `/gcode/KAK.gc` streamed to completion (`888.8 s`), while Wi-Fi/WS dropped permanently at `566.7 s` because `processWifiStaReconnect()` only retried boot-time `wifiStaReconnectPending` and never recovered a mid-run STA drop after the soft AP had stopped.
