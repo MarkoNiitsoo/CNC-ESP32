@@ -728,6 +728,13 @@ bool wifiApShutdownPending = false;
 bool wifiSystemSliceDirty = false;
 uint32_t lastWifiStaRetryAtMs = 0;
 uint32_t wifiStaConnectedAtMs = 0;
+uint32_t wifiStaDisconnectedAtMs = 0;
+bool wifiStaWasConnected = false;
+bool wifiEventsRegistered = false;
+static portMUX_TYPE wifiEventMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool wifiDisconnectEventPending = false;
+volatile uint8_t wifiDisconnectEventReason = 0;
+volatile bool wifiGotIpEventPending = false;
 bool otaActive = false;
 bool otaUploadSeen = false;
 bool otaUploadOk = false;
@@ -14252,6 +14259,7 @@ bool tryWifiSta(const String &ssid, const String &pass) {
   configuredStaPass = pass;
   startWifiAp(WIFI_AP_STA);
   WiFi.begin(ssid.c_str(), pass.c_str());
+  WiFi.setSleep(false);
 
   const uint32_t start = millis();
   while (millis() - start < kStaConnectTimeoutMs) {
@@ -14259,6 +14267,8 @@ bool tryWifiSta(const String &ssid, const String &pass) {
       activeWifiMode = "ap+sta";
       activeWifiSsid = ssid;
       wifiStaReconnectPending = false;
+      wifiStaWasConnected = true;
+      wifiStaDisconnectedAtMs = 0;
       wifiStaConnectedAtMs = millis();
       wifiApShutdownPending = true;
       logSystemEvent("WiFi STA connected ssid=" + ssid + " ip=" + WiFi.localIP().toString());
@@ -14276,8 +14286,27 @@ bool tryWifiSta(const String &ssid, const String &pass) {
   return true;
 }
 
+void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    portENTER_CRITICAL(&wifiEventMux);
+    wifiDisconnectEventReason = info.wifi_sta_disconnected.reason;
+    wifiDisconnectEventPending = true;
+    portEXIT_CRITICAL(&wifiEventMux);
+  } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    portENTER_CRITICAL(&wifiEventMux);
+    wifiGotIpEventPending = true;
+    portEXIT_CRITICAL(&wifiEventMux);
+  }
+}
+
 void startWifi() {
   WiFi.setHostname(deviceIdentity.hostname.c_str());
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  if (!wifiEventsRegistered) {
+    WiFi.onEvent(onWifiEvent);
+    wifiEventsRegistered = true;
+  }
   wifiPrefs.begin(kWifiPrefsNamespace, true);
   const String ssid = wifiPrefs.getString(kWifiPrefsSsidKey, "");
   const String pass = wifiPrefs.getString(kWifiPrefsPassKey, "");
@@ -14288,6 +14317,7 @@ void startWifi() {
   }
 
   startWifiAp();
+  WiFi.setSleep(false);
 }
 
 void startMdns() {
@@ -14664,14 +14694,106 @@ void flushWsConnectionLog() {
 }
 
 void processWifiStaReconnect() {
+  const uint32_t now = millis();
+
+  bool disconnectEv = false;
+  uint8_t disconnectReason = 0;
+  bool gotIpEv = false;
+  portENTER_CRITICAL(&wifiEventMux);
+  if (wifiDisconnectEventPending) {
+    disconnectEv = true;
+    disconnectReason = wifiDisconnectEventReason;
+    wifiDisconnectEventPending = false;
+  }
+  if (wifiGotIpEventPending) {
+    gotIpEv = true;
+    wifiGotIpEventPending = false;
+  }
+  portEXIT_CRITICAL(&wifiEventMux);
+
+  if (disconnectEv) {
+    wifiSystemSliceDirty = true;
+    if (wifiStaWasConnected && wifiStaDisconnectedAtMs == 0) {
+      wifiStaDisconnectedAtMs = now;
+      lastWifiStaRetryAtMs = now;
+    }
+    logSystemEvent("WiFi STA disconnected reason=" + String(disconnectReason) +
+                   " heap=" + String(ESP.getFreeHeap()));
+  }
+
+  if (gotIpEv) {
+    WiFi.setSleep(false);
+    const bool recovered = wifiStaWasConnected && wifiStaDisconnectedAtMs != 0;
+    wifiStaWasConnected = true;
+    wifiStaDisconnectedAtMs = 0;
+    wifiStaReconnectPending = false;
+    wifiStaConnectedAtMs = now;
+    if (configuredStaSsid.length() > 0) {
+      activeWifiSsid = configuredStaSsid;
+    }
+    if (activeWifiMode == "ap+sta") {
+      wifiApShutdownPending = true;
+    }
+    wifiSystemSliceDirty = true;
+    if (recovered) {
+      MDNS.end();
+      startMdns();
+      logSystemEvent("WiFi STA reconnected ssid=" + configuredStaSsid +
+                     " ip=" + WiFi.localIP().toString() +
+                     " heap=" + String(ESP.getFreeHeap()));
+      stageTelemetryUpdates();
+    }
+  }
+
+  // Runtime STA drop recovery (asynchronous WiFi.reconnect() is safe during active jobs/jogs;
+  // AP fallback is deferred until idle so radio mode switching never stalls motion streaming).
+  if (configuredStaSsid.length() > 0 && activeWifiMode == "sta") {
+    if (WiFi.status() != WL_CONNECTED) {
+      if (wifiStaDisconnectedAtMs == 0) {
+        wifiStaDisconnectedAtMs = now;
+        lastWifiStaRetryAtMs = now;
+      }
+      if (now - lastWifiStaRetryAtMs >= 15000) {
+        lastWifiStaRetryAtMs = now;
+        logSystemEvent("WiFi STA reconnect retry ssid=" + configuredStaSsid +
+                       " heap=" + String(ESP.getFreeHeap()));
+        WiFi.reconnect();
+      }
+      if (!jobIsActive() && !jogIsActive() && (now - wifiStaDisconnectedAtMs >= 45000)) {
+        startWifiAp(WIFI_AP_STA);
+        WiFi.setSleep(false);
+        activeWifiMode = "ap+sta";
+        wifiStaReconnectPending = true;
+        wifiApShutdownPending = false;
+        lastWifiStaRetryAtMs = now;
+        wifiSystemSliceDirty = true;
+        logSystemEvent("WiFi AP re-enabled after prolonged STA disconnect");
+        stageTelemetryUpdates();
+      }
+      return;
+    } else if (wifiStaDisconnectedAtMs != 0) {
+      wifiStaDisconnectedAtMs = 0;
+      wifiStaWasConnected = true;
+      MDNS.end();
+      startMdns();
+      wifiSystemSliceDirty = true;
+      logSystemEvent("WiFi STA reconnected ssid=" + configuredStaSsid +
+                     " ip=" + WiFi.localIP().toString() +
+                     " heap=" + String(ESP.getFreeHeap()));
+      stageTelemetryUpdates();
+    }
+  }
+
   if (jobIsActive() || jogIsActive()) {
     return;
   }
 
-  const uint32_t now = millis();
   if (wifiStaReconnectPending) {
     if (WiFi.status() == WL_CONNECTED) {
+      WiFi.setSleep(false);
       wifiStaReconnectPending = false;
+      wifiStaWasConnected = true;
+      wifiStaDisconnectedAtMs = 0;
       activeWifiMode = "ap+sta";
       activeWifiSsid = configuredStaSsid;
       wifiStaConnectedAtMs = now;
@@ -14687,6 +14809,7 @@ void processWifiStaReconnect() {
       lastWifiStaRetryAtMs = now;
       logSystemEvent("WiFi STA background retry ssid=" + configuredStaSsid);
       WiFi.begin(configuredStaSsid.c_str(), configuredStaPass.c_str());
+      WiFi.setSleep(false);
     }
     return;
   }
@@ -14698,6 +14821,7 @@ void processWifiStaReconnect() {
       wifiApShutdownPending = false;
       WiFi.softAPdisconnect(true);
       WiFi.mode(WIFI_STA);
+      WiFi.setSleep(false);
       activeWifiMode = "sta";
       wifiSystemSliceDirty = true;
       logSystemEvent("WiFi AP stopped after STA connection ssid=" + activeWifiSsid + " ip=" + WiFi.localIP().toString());

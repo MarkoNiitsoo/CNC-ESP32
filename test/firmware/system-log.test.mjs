@@ -47,4 +47,16 @@ describe('SD system diagnostics log', () => {
     expect(controllerComm).toMatch(
       /transition\(ControllerCommunicationState::Connected, "controller communication restored"\)/);
   });
+
+  it('disables WiFi modem sleep, logs STA disconnect reasons safely, and recovers dropped STA connections', () => {
+    expect(firmware).toContain('WiFi.setSleep(false)');
+    expect(firmware).toContain('WiFi.setAutoReconnect(true)');
+    expect(firmware).toContain('WiFi.onEvent(onWifiEvent)');
+    expect(firmware).toContain('WiFi STA disconnected reason=');
+    expect(firmware).toContain('WiFi STA reconnect retry ssid=');
+    expect(firmware).toContain('WiFi AP re-enabled after prolonged STA disconnect');
+
+    const onWifiEventBlock = firmware.match(/void onWifiEvent\([\s\S]*?\n\}/)?.[0] || '';
+    expect(onWifiEventBlock).not.toContain('logSystemEvent');
+  });
 });

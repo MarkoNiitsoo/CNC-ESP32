@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-17 - Wi-Fi STA Runtime Reconnect, Disable Modem Sleep & Disconnect Logging
+
+- Archived field logs from `66B078F7-C75A53AB` (`E:\logs`) to `.pio-build/field-logs/2026-12-17-kak-cut/`: `/gcode/KAK.gc` completed at `888.8 s`, while client connectivity dropped at `566.7 s` because runtime STA drops never triggered `WiFi.reconnect()` or AP fallback.
+- `src/main.cpp`, `test/firmware/system-log.test.mjs`: Added `WiFi.setSleep(false)`, `WiFi.setAutoReconnect(true)`, `onWifiEvent` disconnect reason logging (via `wifiEventMux` -> `loop()`), 15 s `WiFi.reconnect()` retries, and 45 s idle `WIFI_AP_STA` fallback.
+
 ## 2026-12-17 - Queue WebSocket `move` Events on Core 0 & Emit `stopped` on Error Paths
 
 - `src/main.cpp`, `dev/mock-server.mjs`, `test/firmware/transport-protocol.test.mjs`:

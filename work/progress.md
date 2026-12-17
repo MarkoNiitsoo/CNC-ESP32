@@ -1,4 +1,12 @@
 # Progress
+## 2026-12-17 - Wi-Fi STA Runtime Reconnect, Disable Modem Sleep & Disconnect Logging
+
+- Field logs from `66B078F7-C75A53AB` (archived to `.pio-build/field-logs/2026-12-17-kak-cut/`) confirmed `/gcode/KAK.gc` streamed to completion (`888.8 s`), while Wi-Fi/WS dropped permanently at `566.7 s` because `processWifiStaReconnect()` only retried boot-time `wifiStaReconnectPending` and never recovered a mid-run STA drop after the soft AP had stopped.
+- `src/main.cpp`:
+  - Added `WiFi.setSleep(false)`, `WiFi.setAutoReconnect(true)`, and `onWifiEvent` (deferring `ARDUINO_EVENT_WIFI_STA_DISCONNECTED` reason + `ARDUINO_EVENT_WIFI_STA_GOT_IP` via `wifiEventMux` to `loop()`).
+  - Updated `processWifiStaReconnect()` to log `reason`/`heap`, retry `WiFi.reconnect()` every 15 s on runtime STA drops (safe during active jobs/jogs), refresh mDNS on reconnect, and re-enable `WIFI_AP_STA` after 45 s offline when idle.
+- `test/firmware/system-log.test.mjs`: Added regression checks for Wi-Fi sleep-off, runtime reconnect, AP fallback, and ISR/event-callback safety.
+
 ## 2026-12-17 - Queue WebSocket `move` Events on Core 0 & Emit `stopped` on Error Paths
 
 - `src/main.cpp`:
