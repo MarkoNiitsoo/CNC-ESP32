@@ -2999,6 +2999,12 @@ export async function createMockServer(options = {}) {
         env.jog.lastUpdateAt = Date.now();
         syncMockFrame(env);
         triggerStateSliceChange('jog', { ...env.jog });
+        triggerStateSliceChange('machine', mockMachineSlice());
+        broadcastMockEvent('move', {
+          status: 'stopped',
+          source,
+          position: { ...env.marlin.position },
+        });
         resolve({ ok: false, error });
       };
 

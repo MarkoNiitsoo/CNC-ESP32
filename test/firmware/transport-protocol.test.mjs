@@ -233,6 +233,27 @@ describe('Phase 1 WebSocket Transport Protocol Foundation', () => {
       expect(mainCppCode).toContain('xQueueSend(logEventQueue, &ev, 0)');
     });
 
+    it('queues MoveTelemetryEvent POD structs from Core 1 to Core 0 and emits stopped on error paths', () => {
+      const loopMatches = mainCppCode.match(/telemetrySocket\.loop\(\)/g) || [];
+      expect(loopMatches).toHaveLength(1);
+      expect(mainCppCode).toContain('struct MoveTelemetryEvent {');
+      expect(mainCppCode).toContain('moveEventQueue = xQueueCreate(');
+
+      const moveStartBlock = mainCppCode.match(/void broadcastMoveStartEvent\([\s\S]*?\n\}/)?.[0] || '';
+      const moveEndBlock = mainCppCode.match(/void broadcastMoveEndEvent\([\s\S]*?\n\}/)?.[0] || '';
+      expect(moveStartBlock).toContain('xQueueSend(moveEventQueue');
+      expect(moveStartBlock).not.toContain('sendClientEvent');
+      expect(moveStartBlock).not.toContain('telemetrySocket');
+      expect(moveEndBlock).toContain('xQueueSend(moveEventQueue');
+      expect(moveEndBlock).not.toContain('sendClientEvent');
+      expect(moveEndBlock).not.toContain('telemetrySocket');
+
+      const restoreBlock = mainCppCode.match(/bool restoreJogZNow\([\s\S]*?\n\}/)?.[0] || '';
+      const finishBlock = mainCppCode.match(/bool finishJogSingleMove\([\s\S]*?\n\}/)?.[0] || '';
+      expect(restoreBlock).toContain('broadcastMoveEndEvent("stopped", "restore-z"');
+      expect(finishBlock).toContain('broadcastMoveEndEvent("stopped", source');
+    });
+
     it('includes feedOverridePercent snapshot inside MotionTelemetryEvent POD struct', () => {
       expect(mainCppCode).toContain('struct MotionTelemetryEvent {');
       expect(mainCppCode).toContain('uint16_t feedOverridePercent = 100;');

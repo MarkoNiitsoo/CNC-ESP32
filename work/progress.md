@@ -1,4 +1,16 @@
 # Progress
+## 2026-12-17 - Queue WebSocket `move` Events on Core 0 & Emit `stopped` on Error Paths
+
+- `src/main.cpp`:
+  - Added `MoveTelemetryEvent` POD struct and `moveEventQueue` (`16` entries, initialized/cleaned up alongside `motionEventQueue`) so Core 1 `broadcastMoveStartEvent()` and `broadcastMoveEndEvent()` enqueue events instead of calling `sendClientEvent()` / `telemetrySocket.loop()` directly across cores.
+  - Drained `moveEventQueue` in `processNetworkTelemetry()` on Core 0 and marked `cs.resyncPending = true` when `sendClientEvent()` fails.
+  - Emitted `broadcastMoveEndEvent("stopped", ...)` on error paths in `restoreJogZNow()`, `finishJogSingleMove()`, and `handleJogGoto()` so `activeServerMove` cannot get stuck `true`.
+- `dev/mock-server.mjs`:
+  - Emitted `machine` slice + `move` `stopped` event in `failMove()` on manual move errors.
+- `test/firmware/transport-protocol.test.mjs`:
+  - Added regression test verifying `telemetrySocket.loop()` single-owner isolation, `MoveTelemetryEvent` / `moveEventQueue` queuing, and `stopped` emission on error paths.
+- Note: Synchronous `M400` waits inside `handleJogStep()` / `handleJogGoto()` / `restoreJogZNow()` still block mid-flight `safety.stop` on real ESP32 hardware (tracked as follow-up).
+
 ## 2026-12-03 - Controller-Authoritative WebSocket `move` Events & Mid-Flight Stop
 
 - `dev/mock-server.mjs`:

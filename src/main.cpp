@@ -572,6 +572,21 @@ struct MotionTelemetryEvent {
   uint16_t feedOverridePercent = 100;
 };
 
+struct MoveTelemetryEvent {
+  bool isStart = false;
+  bool hasPosition = false;
+  char status[16] = {};
+  char source[16] = {};
+  float fromX = 0.0f;
+  float fromY = 0.0f;
+  float fromZ = 0.0f;
+  float toX = 0.0f;
+  float toY = 0.0f;
+  float toZ = 0.0f;
+  float feedMmMin = 3000.0f;
+  uint32_t durationMs = 80;
+};
+
 struct LogTelemetryEvent {
   uint32_t id = 0;
   uint32_t timeMs = 0;
@@ -830,6 +845,7 @@ SemaphoreHandle_t telemetryStateMutex = nullptr;
 SemaphoreHandle_t logRingMutex = nullptr;
 SemaphoreHandle_t wsCommandLedgerMutex = nullptr;
 QueueHandle_t motionEventQueue = nullptr;
+QueueHandle_t moveEventQueue = nullptr;
 QueueHandle_t logEventQueue = nullptr;
 QueueHandle_t wsCommandQueue = nullptr;
 QueueHandle_t wsCommandResponseQueue = nullptr;
@@ -2878,6 +2894,7 @@ void broadcastMoveStartEvent(const char *source,
                              float fromX, float fromY, float fromZ,
                              float toX, float toY, float toZ,
                              float feedMmMin) {
+  if (!isTelemetryStarted() || moveEventQueue == nullptr) return;
   if (!isfinite(fromX) || !isfinite(fromY) || !isfinite(fromZ) ||
       !isfinite(toX) || !isfinite(toY) || !isfinite(toZ)) {
     return;
@@ -2887,39 +2904,43 @@ void broadcastMoveStartEvent(const char *source,
   const float dz = toZ - fromZ;
   const float dist = sqrtf(dx * dx + dy * dy + dz * dz);
   if (dist < 0.0005f) return;
-  const float speedMmS = fmaxf(1.0f, (isfinite(feedMmMin) && feedMmMin > 0.0f ? feedMmMin : 3000.0f) / 60.0f);
+  const float effectiveFeed = (isfinite(feedMmMin) && feedMmMin > 0.0f) ? feedMmMin : 3000.0f;
+  const float speedMmS = fmaxf(1.0f, effectiveFeed / 60.0f);
   const uint32_t durationMs = max<uint32_t>(80, static_cast<uint32_t>(roundf((dist / speedMmS) * 1000.0f)));
 
-  String data = "{\"status\":\"moving\",\"source\":\"";
-  data += jsonEscape(source ? source : "jog");
-  data += "\",\"from\":{\"x\":" + String(fromX, 3) + ",\"y\":" + String(fromY, 3) + ",\"z\":" + String(fromZ, 3);
-  data += "},\"to\":{\"x\":" + String(toX, 3) + ",\"y\":" + String(toY, 3) + ",\"z\":" + String(toZ, 3);
-  data += "},\"feedMmMin\":" + String(isfinite(feedMmMin) ? feedMmMin : 3000.0f, 1);
-  data += ",\"durationMs\":" + String(durationMs) + "}";
-
-  const uint32_t activeRev = getStagedStateRevision();
-  for (uint8_t c = 0; c < WEBSOCKETS_SERVER_CLIENT_MAX; ++c) {
-    sendClientEvent(c, "move", data, activeRev);
-  }
-  telemetrySocket.loop();
+  MoveTelemetryEvent ev;
+  ev.isStart = true;
+  snprintf(ev.status, sizeof(ev.status), "%s", "moving");
+  snprintf(ev.source, sizeof(ev.source), "%s", source ? source : "jog");
+  ev.fromX = fromX;
+  ev.fromY = fromY;
+  ev.fromZ = fromZ;
+  ev.toX = toX;
+  ev.toY = toY;
+  ev.toZ = toZ;
+  ev.feedMmMin = effectiveFeed;
+  ev.durationMs = durationMs;
+  xQueueSend(moveEventQueue, &ev, 0);
 }
 
 void broadcastMoveEndEvent(const char *status, const char *source, float x, float y, float z) {
-  String data = "{\"status\":\"";
-  data += jsonEscape(status ? status : "settled");
-  data += "\",\"source\":\"";
-  data += jsonEscape(source ? source : "jog");
-  data += "\"";
-  if (isfinite(x) && isfinite(y) && isfinite(z)) {
-    data += ",\"position\":{\"x\":" + String(x, 3) + ",\"y\":" + String(y, 3) + ",\"z\":" + String(z, 3) + "}";
-  }
-  data += "}";
+  if (!isTelemetryStarted() || moveEventQueue == nullptr) return;
 
-  const uint32_t activeRev = getStagedStateRevision();
-  for (uint8_t c = 0; c < WEBSOCKETS_SERVER_CLIENT_MAX; ++c) {
-    sendClientEvent(c, "move", data, activeRev);
+  MoveTelemetryEvent ev;
+  ev.isStart = false;
+  snprintf(ev.status, sizeof(ev.status), "%s", status ? status : "settled");
+  snprintf(ev.source, sizeof(ev.source), "%s", source ? source : "jog");
+  if (isfinite(x) && isfinite(y) && isfinite(z)) {
+    ev.hasPosition = true;
+    ev.toX = x;
+    ev.toY = y;
+    ev.toZ = z;
   }
-  telemetrySocket.loop();
+  if (xQueueSend(moveEventQueue, &ev, 0) != pdTRUE) {
+    MoveTelemetryEvent discarded;
+    xQueueReceive(moveEventQueue, &discarded, 0);
+    xQueueSend(moveEventQueue, &ev, 0);
+  }
 }
 
 String buildSystemBaseJson() {
@@ -3922,6 +3943,40 @@ void processNetworkTelemetry() {
         TelemetryClientState &cs = protocolState.clients[c];
         if (cs.connected && cs.handshakeComplete) {
           sendClientEvent(c, "motion", data, activeRev);
+        }
+      }
+    }
+  }
+
+  if (moveEventQueue != nullptr && uxQueueMessagesWaiting(moveEventQueue) > 0) {
+    MoveTelemetryEvent moveEv;
+    uint32_t activeRev = snapshotCopy.globalRevision > 0 ? snapshotCopy.globalRevision : getStagedStateRevision();
+    while (xQueueReceive(moveEventQueue, &moveEv, 0) == pdTRUE) {
+      String data;
+      if (moveEv.isStart) {
+        data = "{\"status\":\"moving\",\"source\":\"";
+        data += jsonEscape(moveEv.source);
+        data += "\",\"from\":{\"x\":" + String(moveEv.fromX, 3) + ",\"y\":" + String(moveEv.fromY, 3) + ",\"z\":" + String(moveEv.fromZ, 3);
+        data += "},\"to\":{\"x\":" + String(moveEv.toX, 3) + ",\"y\":" + String(moveEv.toY, 3) + ",\"z\":" + String(moveEv.toZ, 3);
+        data += "},\"feedMmMin\":" + String(moveEv.feedMmMin, 1);
+        data += ",\"durationMs\":" + String(moveEv.durationMs) + "}";
+      } else {
+        data = "{\"status\":\"";
+        data += jsonEscape(moveEv.status);
+        data += "\",\"source\":\"";
+        data += jsonEscape(moveEv.source);
+        data += "\"";
+        if (moveEv.hasPosition) {
+          data += ",\"position\":{\"x\":" + String(moveEv.toX, 3) + ",\"y\":" + String(moveEv.toY, 3) + ",\"z\":" + String(moveEv.toZ, 3) + "}";
+        }
+        data += "}";
+      }
+      for (uint8_t c = 0; c < WEBSOCKETS_SERVER_CLIENT_MAX; ++c) {
+        TelemetryClientState &cs = protocolState.clients[c];
+        if (cs.connected && cs.handshakeComplete) {
+          if (!sendClientEvent(c, "move", data, activeRev)) {
+            cs.resyncPending = true;
+          }
         }
       }
     }
@@ -6150,6 +6205,7 @@ bool restoreJogZNow(String &error) {
   const String finishResponse = sendJogCommandForResponse("M400", 120000);
   sendJogCommand("G90");
   if (!responseContainsToken(finishResponse, "ok") || responseContainsToken(finishResponse, "Error:")) {
+    broadcastMoveEndEvent("stopped", "restore-z", NAN, NAN, NAN);
     error = "Marlin did not confirm restored Z movement";
     jogStatus.lastError = error;
     touchJogStatus();
@@ -11236,6 +11292,7 @@ bool checkJogResponseOk(const String &response, const String &failMessage, Strin
 bool finishJogSingleMove(String &error, const char *source = "jog") {
   const String waitResponse = sendJogCommandForResponse("M400", 120000);
   if (!checkJogResponseOk(waitResponse, "Marlin did not confirm move completion", error)) {
+    broadcastMoveEndEvent("stopped", source, NAN, NAN, NAN);
     return false;
   }
   const String m114Response = sendJogCommandForResponse("M114", 300);
@@ -11413,6 +11470,7 @@ void handleJogGoto() {
   const float currentWorkZ = curZ;
   const bool raiseZFirst = !safeJog && hasXy && hasZ && isfinite(currentWorkZ) && z > currentWorkZ + 0.001f;
 
+  bool moveStarted = false;
   auto runXyMove = [&]() -> bool {
     if (!hasXy) return true;
     String xyCmd = "G0";
@@ -11420,6 +11478,7 @@ void handleJogGoto() {
     if (hasY) xyCmd += " Y" + String(y, 3);
     xyCmd += " F" + String(xyFeedMax, 0);
     if (!checkJogResponseOk(sendJogCommandForResponse(xyCmd, 15000), "Marlin rejected goto XY: " + xyCmd, error)) {
+      if (moveStarted) broadcastMoveEndEvent("stopped", "goto", curX, curY, curZ);
       jogStatus.lastError = error;
       touchJogStatus();
       sendJsonError(502, error);
@@ -11428,6 +11487,7 @@ void handleJogGoto() {
     const float nextX = hasX ? x : curX;
     const float nextY = hasY ? y : curY;
     broadcastMoveStartEvent("goto", curX, curY, curZ, nextX, nextY, curZ, xyFeedMax);
+    moveStarted = true;
     curX = nextX;
     curY = nextY;
     return true;
@@ -11439,18 +11499,21 @@ void handleJogGoto() {
     jogStatus.zLiftedForJog = false;
     const String zCmd = "G0 Z" + String(z, 3) + " F" + String(zFeedMax, 0);
     if (!checkJogResponseOk(sendJogCommandForResponse(zCmd, 15000), "Marlin rejected goto Z: " + zCmd, error)) {
+      if (moveStarted) broadcastMoveEndEvent("stopped", "goto", curX, curY, curZ);
       jogStatus.lastError = error;
       touchJogStatus();
       sendJsonError(502, error);
       return false;
     }
     broadcastMoveStartEvent("goto", curX, curY, curZ, curX, curY, z, zFeedMax);
+    moveStarted = true;
     curZ = z;
     return true;
   };
   auto waitBetweenAxes = [&](const char *msg) -> bool {
     if (!hasXy || !hasZ) return true;
     if (!checkJogResponseOk(sendJogCommandForResponse("M400", 120000), msg, error)) {
+      if (moveStarted) broadcastMoveEndEvent("stopped", "goto", curX, curY, curZ);
       jogStatus.lastError = error;
       touchJogStatus();
       sendJsonError(502, error);
@@ -14467,6 +14530,7 @@ void startHttpServer() {
 
   logSystemEvent("[CHECKPOINT] Queue creation starting");
   motionEventQueue = xQueueCreate(16, sizeof(MotionTelemetryEvent));
+  moveEventQueue = xQueueCreate(16, sizeof(MoveTelemetryEvent));
   logEventQueue = xQueueCreate(32, sizeof(LogTelemetryEvent));
   wsCommandQueue = xQueueCreate(kWsCommandQueueCapacity, sizeof(WsCommandEntry));
   wsCommandResponseQueue = xQueueCreate(kWsCommandResponseQueueCapacity, sizeof(WsCommandResponseEntry));
@@ -14474,13 +14538,14 @@ void startHttpServer() {
 
   if (telemetryStateMutex == nullptr || logRingMutex == nullptr || wsCommandLedgerMutex == nullptr ||
       motionEventQueue == nullptr || logEventQueue == nullptr ||
-      wsCommandQueue == nullptr || wsCommandResponseQueue == nullptr) {
+      wsCommandQueue == nullptr || wsCommandResponseQueue == nullptr || moveEventQueue == nullptr) {
     logSystemEvent("[CHECKPOINT] Telemetry initialization failed: allocation error");
     logSystemEvent("Telemetry initialization failed: allocation error");
     if (telemetryStateMutex) { vSemaphoreDelete(telemetryStateMutex); telemetryStateMutex = nullptr; }
     if (logRingMutex) { vSemaphoreDelete(logRingMutex); logRingMutex = nullptr; }
     if (wsCommandLedgerMutex) { vSemaphoreDelete(wsCommandLedgerMutex); wsCommandLedgerMutex = nullptr; }
     if (motionEventQueue) { vQueueDelete(motionEventQueue); motionEventQueue = nullptr; }
+    if (moveEventQueue) { vQueueDelete(moveEventQueue); moveEventQueue = nullptr; }
     if (logEventQueue) { vQueueDelete(logEventQueue); logEventQueue = nullptr; }
     if (wsCommandQueue) { vQueueDelete(wsCommandQueue); wsCommandQueue = nullptr; }
     if (wsCommandResponseQueue) { vQueueDelete(wsCommandResponseQueue); wsCommandResponseQueue = nullptr; }
@@ -14501,6 +14566,7 @@ void startHttpServer() {
     vSemaphoreDelete(logRingMutex); logRingMutex = nullptr;
     vSemaphoreDelete(wsCommandLedgerMutex); wsCommandLedgerMutex = nullptr;
     vQueueDelete(motionEventQueue); motionEventQueue = nullptr;
+    vQueueDelete(moveEventQueue); moveEventQueue = nullptr;
     vQueueDelete(logEventQueue); logEventQueue = nullptr;
     vQueueDelete(wsCommandQueue); wsCommandQueue = nullptr;
     vQueueDelete(wsCommandResponseQueue); wsCommandResponseQueue = nullptr;
