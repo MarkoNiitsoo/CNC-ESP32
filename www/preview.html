@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>G-code Preview</title>
-    <link rel="stylesheet" href="/style.css?v=20261218-1">
-    <link rel="stylesheet" href="/preview.css?v=20261218-1">
+    <link rel="stylesheet" href="/style.css?v=20261218-2">
+    <link rel="stylesheet" href="/preview.css?v=20261218-2">
   </head>
   <body class="workbench-page">
     <main id="workbench" class="app preview-app">
@@ -17,7 +17,7 @@
 
       <header class="status-header">
         <div>
-          <p class="eyebrow">G-code CNC · <span id="ui-version-badge">UI 2026.12.18-1</span></p>
+          <p class="eyebrow">G-code CNC · <span id="ui-version-badge">UI 2026.12.18-2</span></p>
           <h1>Preview / Job</h1>
           <p id="file-path">Loading...</p>
           <span id="controller-comm-status" class="status-badge connected">Controller: CONNECTED</span>
@@ -38,33 +38,27 @@
         <h2>Job Readiness</h2>
         <nav id="workflow-stepper" class="workflow-stepper" aria-label="Job workflow steps">
           <button type="button" class="workflow-step" data-workflow-step="frame"><span>1. Home</span></button>
-          <button type="button" class="workflow-step" data-workflow-step="place"><span>2. Place &amp; Safe Z</span></button>
-          <button type="button" class="workflow-step" data-workflow-step="zero"><span>3. Zero XY/Z</span></button>
-          <button type="button" class="workflow-step" data-workflow-step="verify"><span>4. Check</span></button>
-          <button type="button" class="workflow-step" data-workflow-step="cut"><span>5. Cut</span></button>
+          <button type="button" class="workflow-step" data-workflow-step="zero"><span>2. Zero XY/Z</span></button>
+          <button type="button" class="workflow-step" data-workflow-step="verify"><span>3. Check</span></button>
+          <button type="button" class="workflow-step" data-workflow-step="cut"><span>4. Cut</span></button>
         </nav>
         <div id="readiness-claim-banner" class="readiness-claim-banner" hidden>
           <span>Read-only mode: claim control to move the machine.</span>
           <button id="readiness-claim-control" type="button">Claim Control (PIN)</button>
         </div>
-        <div id="readiness-recovery-banner" class="readiness-recovery-banner" hidden>
-          <div class="readiness-recovery-copy">
-            <strong id="readiness-recovery-title">Interrupted cut available</strong>
-            <p id="readiness-recovery-detail"></p>
-          </div>
-          <div class="job-actions compact-actions">
-            <button id="readiness-resume-recovery" type="button" class="primary-action">Resume Interrupted Cut</button>
-            <button id="readiness-continue-new-job" type="button">Continue With New Job (Keep Saved)</button>
-          </div>
-        </div>
         <div id="readiness-summary" class="job-summary"></div>
+        <div id="readiness-home-actions" class="job-actions readiness-primary readiness-machine-actions">
+          <button id="readiness-home-all" class="primary-action machine-danger" type="button" data-requires-live-control>Home All</button>
+        </div>
+        <div id="readiness-frame-secondary" class="job-actions compact-actions"></div>
+      </section>
+
+      <section class="panel readiness-actions-panel preview-tab-panel" data-preview-tab="preflight">
+        <h2>3. Check &amp; Cut</h2>
         <div id="readiness-primary" class="job-actions readiness-primary"></div>
         <div id="readiness-secondary" class="job-actions compact-actions"></div>
         <details id="readiness-quick-tools" class="readiness-quick-tools">
           <summary>Quick Setup &amp; Recovery Tools</summary>
-          <div class="job-actions readiness-primary readiness-machine-actions">
-            <button id="readiness-home-all" class="primary-action machine-danger" type="button" data-requires-live-control>Home All</button>
-          </div>
           <div class="job-actions compact-actions readiness-persistent-tools" aria-label="Persistent setup tools">
             <button id="readiness-set-z-zero" type="button" data-requires-live-control>Set Z Zero</button>
             <button id="readiness-run-bounds" type="button" data-requires-live-control>Run Bounding Box</button>
@@ -181,7 +175,7 @@
 
       <section class="panel zero-origin-panel preview-tab-panel" data-preview-tab="preflight">
         <div class="zero-origin-head">
-          <h2>Zero / Origin</h2>
+          <h2>2. Zero / Origin</h2>
           <button id="zero-open-jog" type="button" data-requires-live-control>Open Jog</button>
         </div>
         <div id="zero-origin-summary" class="zero-origin-summary"></div>
@@ -357,7 +351,7 @@
         <div class="history-dialog-head">
           <div><p class="eyebrow">RECOVERY AVAILABLE</p><h2>Start this job</h2></div>
         </div>
-        <p>An earlier run of this job was interrupted. Choose whether to review that recovery or start a new independent run from the beginning.</p>
+        <p>An earlier run of this job was interrupted. Choose whether to review that recovery, or restart from the beginning (which archives the earlier recovery into Run History).</p>
         <div class="job-actions">
           <button id="interrupted-start-review" type="button">Review / Resume Recovery</button>
           <button id="interrupted-start-fresh" class="primary-action" type="button">Restart From Beginning</button>
@@ -507,9 +501,9 @@
     </main>
 
     <nav class="bottom-nav" aria-label="Primary"></nav>
-    <script type="module" src="/skin-init.js?v=20261218-1"></script>
-    <script src="/telemetry.js?v=20261218-1"></script>
-    <script src="/machine-bar.js?v=20261218-1"></script>
-    <script type="module" src="/preview.js?v=20261218-1"></script>
+    <script type="module" src="/skin-init.js?v=20261218-2"></script>
+    <script src="/telemetry.js?v=20261218-2"></script>
+    <script src="/machine-bar.js?v=20261218-2"></script>
+    <script type="module" src="/preview.js?v=20261218-2"></script>
   </body>
 </html>

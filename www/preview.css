@@ -1202,6 +1202,18 @@ button.workbench-chip.active {
   color: #fff;
 }
 
+.drawer-tabs button.has-pending-recovery {
+  background: rgba(245, 180, 65, 0.28);
+  border-color: rgba(245, 180, 65, 0.9);
+  color: #ffe08a;
+  font-weight: 700;
+}
+
+.drawer-tabs button.has-pending-recovery.active {
+  background: rgba(245, 180, 65, 0.82);
+  color: #12161c;
+}
+
 .drawer-scroll {
   min-height: 0;
   padding: 8px 8px 16px;
@@ -1382,7 +1394,7 @@ body.workbench-page .machine-jog-dock-panel {
 /* 5-step guided workflow stepper & mobile-first live cut monitor */
 .workflow-stepper {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin: 10px 0 12px;
 }
@@ -1443,32 +1455,6 @@ body.workbench-page .machine-jog-dock-panel {
 .readiness-claim-banner button {
   min-height: 40px;
   font-weight: 700;
-}
-
-.readiness-recovery-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  margin-bottom: 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(245, 180, 65, 0.8);
-  background: rgba(245, 180, 65, 0.14);
-}
-
-.readiness-recovery-banner[hidden] {
-  display: none;
-}
-
-.readiness-recovery-copy strong {
-  display: block;
-  margin-bottom: 4px;
-}
-
-.readiness-recovery-copy p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 .zero-live-coords {
@@ -1553,7 +1539,7 @@ body.workbench-page .machine-jog-dock-panel {
 
 @media (max-width: 680px) {
   .workflow-stepper {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     overflow-x: visible;
     padding-bottom: 0;

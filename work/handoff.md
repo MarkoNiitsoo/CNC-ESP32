@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-18 - Yellow Recovery Tab, Persistent Restart Archive & Logical Prepare Order
+
+- `www/preview.html`, `www/preview.css`, `www/preview.js`, `www/lib/workbench-controller.js`, `www/index.html`, `www/files.html`:
+  - Replaced `#readiness-recovery-banner` with a yellow `.has-pending-recovery` state on the top `Recovery` tab, persisted `abandoned` + firmware checkpoint acknowledgement when restarting from the beginning, reordered `Prepare` into `1. Home All -> 2. Zero / Origin -> 3. Check & Cut`, and bumped to `UI 2026.12.18-2`.
+
 ## 2026-12-18 - Eliminate Jog Safe-Z Download Lag & Fix Mobile Jog/Topbar Overlap
 
 - `www/machine-bar.js`, `www/preview.js`, `www/style.css`, `www/index.html`, `www/files.html`, `www/preview.html`:

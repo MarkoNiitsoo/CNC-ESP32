@@ -67,11 +67,7 @@ const readinessQuickToolsEl = document.querySelector('#readiness-quick-tools');
 const workflowStepperEl = document.querySelector('#workflow-stepper');
 const readinessClaimBannerEl = document.querySelector('#readiness-claim-banner');
 const readinessClaimControlButton = document.querySelector('#readiness-claim-control');
-const readinessRecoveryBannerEl = document.querySelector('#readiness-recovery-banner');
-const readinessRecoveryTitleEl = document.querySelector('#readiness-recovery-title');
-const readinessRecoveryDetailEl = document.querySelector('#readiness-recovery-detail');
-const readinessResumeRecoveryButton = document.querySelector('#readiness-resume-recovery');
-const readinessContinueNewJobButton = document.querySelector('#readiness-continue-new-job');
+const readinessFrameSecondaryEl = document.querySelector('#readiness-frame-secondary');
 const zeroLiveWorkEl = document.querySelector('#zero-live-work');
 const zeroLiveMachineEl = document.querySelector('#zero-live-machine');
 const zeroOpenJogButton = document.querySelector('#zero-open-jog');
@@ -439,14 +435,6 @@ function openReadinessProblem() {
     return;
   }
   const workflow = guidedWorkflowStatus();
-  if (readinessRecoveryBannerEl && !readinessRecoveryBannerEl.hidden) {
-    showPreviewTab('preflight');
-    workbenchController.openForTab('preflight');
-    requestAnimationFrame(() => {
-      readinessRecoveryBannerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    return;
-  }
   if (workflow.gate === 'work-zero' && workflow.frame.mode === 'homed') {
     showPreviewTab('preflight');
     workbenchController.openForTab('preflight');
@@ -726,29 +714,6 @@ function renderClaimBanner() {
   readinessClaimBannerEl.hidden = !document.body.classList.contains('operator-read-only');
 }
 
-readinessResumeRecoveryButton?.addEventListener('click', () => {
-  showPreviewTab('recovery');
-  workbenchController?.openForTab('recovery');
-  history.replaceState(null, '', '#recovery');
-});
-
-readinessContinueNewJobButton?.addEventListener('click', async () => {
-  interruptedPromptDeferredForPath = filePath || '__none__';
-  if (firmwareRecoveryCheckpoint?.requiresReview &&
-      firmwareRecoveryCheckpoint?.checkpoint &&
-      firmwareRecoveryCheckpoint.checkpoint.startMode !== 'validated_test_motion') {
-    try {
-      await importFirmwareRecoveryCheckpoint(firmwareRecoveryCheckpoint, firmwareRecoveryCheckpoint.checkpoint);
-    } catch (err) {
-      readinessActionFeedback = err?.message || 'Could not archive firmware checkpoint.';
-      readinessActionIsError = true;
-    }
-  }
-  readinessActionFeedback = 'Interrupted cut kept saved in Recovery. You can prepare a new job or quick move now.';
-  readinessActionIsError = false;
-  renderReadiness();
-});
-
 function renderWorkflowStepper(status, machineState) {
   renderClaimBanner();
   if (!workflowStepperEl) return;
@@ -802,7 +767,6 @@ function renderReadiness() {
   }
   if (status.gate !== lastReadinessGate) {
     lastReadinessGate = status.gate;
-    if (readinessQuickToolsEl) readinessQuickToolsEl.open = status.gate === 'frame';
   }
   const completedSteps = [status.frame.ok, status.workZero.ok, status.verification.ok].filter(Boolean).length;
   const activeRecoveries = jobRecoveryModule?.activeRecoveries(jobState || {}) || [];
@@ -812,33 +776,17 @@ function renderReadiness() {
     firmwareRecoveryCheckpoint?.checkpoint?.startMode !== 'validated_test_motion'
   );
   const hasInterruptedCut = !homeBusy && (savedRecoveries > 0 || machineState === 'RECOVERY_REQUIRED' || firmwareReviewActive);
-  const promptKey = filePath || '__none__';
-  const showInterruptedFirst = hasInterruptedCut && interruptedPromptDeferredForPath !== promptKey;
-  if (readinessRecoveryBannerEl) {
-    readinessRecoveryBannerEl.hidden = !showInterruptedFirst;
-    if (showInterruptedFirst) {
-      const latestRecovery = activeRecoveries[activeRecoveries.length - 1] || null;
-      if (readinessRecoveryTitleEl) {
-        readinessRecoveryTitleEl.textContent = savedRecoveries > 1
-          ? `${savedRecoveries} interrupted cuts saved`
-          : 'Interrupted cut available';
-      }
-      if (readinessRecoveryDetailEl) {
-        if (latestRecovery) {
-          const lineInfo = latestRecovery.lastAckedCommandNumber
-            ? `line ${latestRecovery.lastAckedCommandNumber}`
-            : 'saved checkpoint';
-          readinessRecoveryDetailEl.textContent = `Saved cut for ${basename(latestRecovery.sourceGcodePath || filePath) || 'current job'} (${lineInfo}). Resume it now, or continue with a new job while keeping this cut saved for later.`;
-        } else {
-          readinessRecoveryDetailEl.textContent = 'An interrupted cut requires review. Open Recovery to resume, or continue with a new job while keeping recovery data saved.';
-        }
-      }
-    }
+  const recoveryTabBtn = document.querySelector('[data-preview-tab-button="recovery"]');
+  if (recoveryTabBtn) {
+    recoveryTabBtn.classList.toggle('has-pending-recovery', hasInterruptedCut);
+    recoveryTabBtn.title = hasInterruptedCut
+      ? `${savedRecoveries || 1} interrupted cut(s) available for review`
+      : '';
   }
-  readinessSummaryEl.hidden = showInterruptedFirst;
-  readinessPrimaryEl.hidden = showInterruptedFirst;
-  readinessSecondaryEl.hidden = showInterruptedFirst;
-  if (readinessQuickToolsEl) readinessQuickToolsEl.hidden = showInterruptedFirst;
+  readinessSummaryEl.hidden = false;
+  readinessPrimaryEl.hidden = false;
+  readinessSecondaryEl.hidden = false;
+  if (readinessQuickToolsEl) readinessQuickToolsEl.hidden = false;
   const copy = {
     blocked: ['Job needs attention', status.hardBlockers[0] || 'Resolve the job file problem before moving the machine.'],
     frame: ['Establish machine position', 'Home All is recommended. You may deliberately continue without homing when recovering material or a job.'],
@@ -867,8 +815,15 @@ function renderReadiness() {
 
   readinessPrimaryEl.textContent = '';
   readinessSecondaryEl.textContent = '';
+  if (readinessFrameSecondaryEl) readinessFrameSecondaryEl.textContent = '';
   if (status.gate === 'frame') {
-    readinessSecondaryEl.append(workflowButton('Continue Without Homing', continueWithoutHoming, 'machine-danger'));
+    (readinessFrameSecondaryEl || readinessSecondaryEl).append(
+      workflowButton('Continue Without Homing', continueWithoutHoming, 'machine-danger'),
+    );
+    const hint = document.createElement('p');
+    hint.className = 'form-hint';
+    hint.textContent = 'Complete Home and Zero first, or use Quick Setup & Recovery Tools below.';
+    readinessSecondaryEl.append(hint);
   } else if (status.gate === 'work-zero') {
     if (status.frame.mode === 'homed') {
       const focusZero = document.createElement('button');
@@ -2173,6 +2128,21 @@ async function reviewAndStartJobRun() {
       now: nowIso(),
       executionTarget: currentRunPath(),
     });
+    for (const entry of recoveries) {
+      jobRecoveryModule.updateRecoveryStatus(ensureJobState(), entry.id, 'abandoned', {
+        now: nowIso(),
+        note: 'Operator chose to restart from the beginning; moved to history.',
+      });
+    }
+    if (firmwareRecoveryCheckpoint?.requiresReview) {
+      await acknowledgeFirmwareRecoveryCheckpoint().catch(() => {});
+      firmwareRecoveryCheckpoint = { requiresReview: false, checkpoint: null };
+      renderFirmwareRecoveryCheckpoint();
+    }
+    if (jobExists) await saveJobQuietly();
+    renderRecoveryCollection();
+    renderHistoryPanels();
+    renderReadiness();
   }
   await startJobRun();
 }
@@ -3102,6 +3072,12 @@ async function closeSavedRecovery(recoveryId, status) {
   });
   if (selectedRecoveryId === recoveryId) selectedRecoveryId = '';
   await saveJobQuietly();
+  if (firmwareRecoveryCheckpoint?.requiresReview &&
+      (jobRecoveryModule?.activeRecoveries(jobState || {}) || []).length === 0) {
+    await acknowledgeFirmwareRecoveryCheckpoint().catch(() => {});
+    firmwareRecoveryCheckpoint = { requiresReview: false, checkpoint: null };
+    renderFirmwareRecoveryCheckpoint();
+  }
   refreshRecoveryPlan();
   renderHistoryPanels();
   renderReadiness();
@@ -7946,7 +7922,7 @@ workflowStepperEl?.addEventListener('click', (event) => {
     readinessHomeAllButton?.focus({ preventScroll: true });
     return;
   }
-  const tabMap = { place: 'preview', zero: 'preflight', verify: 'dry-run', cut: 'run' };
+  const tabMap = { place: 'preview', zero: 'preflight', verify: 'preflight', cut: 'run' };
   const targetTab = tabMap[step] || 'preview';
   showPreviewTab(targetTab);
   workbenchController?.openForTab(targetTab);
@@ -7954,6 +7930,10 @@ workflowStepperEl?.addEventListener('click', (event) => {
   if (step === 'zero') {
     requestAnimationFrame(() => {
       document.querySelector('.zero-origin-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  } else if (step === 'verify') {
+    requestAnimationFrame(() => {
+      document.querySelector('.readiness-actions-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   }
 });

@@ -1,4 +1,12 @@
 # Progress
+## 2026-12-18 - Yellow Recovery Tab, Persistent Restart Archive & Logical Prepare Order
+
+- `www/preview.html`, `www/preview.css`, `www/preview.js`, `www/lib/workbench-controller.js`:
+  - Removed `#readiness-recovery-banner` from `Job Readiness` and instead highlighted the top `Recovery` drawer tab in yellow (`.has-pending-recovery`) whenever an interrupted cut or firmware checkpoint is pending.
+  - Updated `reviewAndStartJobRun()` (and `closeSavedRecovery()`) so choosing **Restart From Beginning** (or closing the last active recovery) persists `abandoned` into `.job.json` and acknowledges any pending firmware checkpoint instead of re-prompting on reload.
+  - Reordered `Prepare` into the logical sequence `1. Home All` -> `2. Zero / Origin` (`+ G54–G59`) -> `3. Check & Cut` (`Run Bounds Check` / `Run Full Aircut` / `Continue Without Check` / `Review & Start Cut`) and updated `#workflow-stepper` to the 4 steps (`1. Home | 2. Zero XY/Z | 3. Check | 4. Cut`).
+- Bumped Core UI version to `UI 2026.12.18-2` via `npm run ui:version`.
+
 ## 2026-12-18 - Eliminate Jog Safe-Z Download Lag & Fix Mobile Jog/Topbar Overlap
 
 - `www/machine-bar.js`: Added a 15 s cache to `refreshProjectSafeZ()` and skipped calling it on `stepJog` / `gotoJogCoordinates` / `startJog` when `safeJog` is disabled, eliminating the blocking `GET /api/download` round-trip before every jog step.

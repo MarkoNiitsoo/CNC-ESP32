@@ -95,6 +95,7 @@ export function installWorkbench(options = {}) {
     '.readiness-panel',
     '.zero-origin-panel',
     '#work-coordinates-panel',
+    '.readiness-actions-panel',
     '.dry-run-panel',
     '.preflight-panel',
     '.recovery-panel',
