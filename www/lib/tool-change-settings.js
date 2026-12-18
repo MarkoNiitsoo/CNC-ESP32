@@ -9,11 +9,26 @@ export const DEFAULT_TOOL_CHANGE_SETTINGS = Object.freeze({
   touchPlateProbeDistance: 30,
   touchPlateProbeFeed: 100,
   touchPlateRetractDistance: 3,
+  safeOffCommands: '',
 });
 
 function finite(value, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
+}
+
+export function normalizeSafeOffCommands(raw = '') {
+  const parts = String(raw || '').split(/[;\r\n]+/);
+  const cleaned = [];
+  for (const part of parts) {
+    const token = part.replace(/[^A-Za-z0-9 .+-]/g, '').replace(/\s+/g, ' ').trim();
+    if (!token) continue;
+    const candidate = cleaned.length ? `${cleaned.join('; ')}; ${token}` : token;
+    if (candidate.length > 160) break;
+    cleaned.push(token);
+    if (cleaned.length >= 4) break;
+  }
+  return cleaned.join('; ');
 }
 
 export function normalizeToolChangeSettings(settings = {}) {
@@ -31,6 +46,7 @@ export function normalizeToolChangeSettings(settings = {}) {
     touchPlateProbeDistance: Math.max(0.1, finite(settings.touchPlateProbeDistance, DEFAULT_TOOL_CHANGE_SETTINGS.touchPlateProbeDistance)),
     touchPlateProbeFeed: Math.max(1, finite(settings.touchPlateProbeFeed, DEFAULT_TOOL_CHANGE_SETTINGS.touchPlateProbeFeed)),
     touchPlateRetractDistance: Math.max(0.1, finite(settings.touchPlateRetractDistance, DEFAULT_TOOL_CHANGE_SETTINGS.touchPlateRetractDistance)),
+    safeOffCommands: normalizeSafeOffCommands(settings.safeOffCommands),
   };
 }
 

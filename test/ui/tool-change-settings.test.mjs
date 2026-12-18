@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TOOL_CHANGE_SETTINGS,
+  normalizeSafeOffCommands,
   normalizeToolChangeSettings,
   touchPlateAvailable,
 } from '../../www/lib/tool-change-settings.js';
@@ -30,7 +31,14 @@ describe('tool-change device settings', () => {
       handling: 'park', parkMachineX: 20.5, parkMachineY: 42, parkMachineZ: 70,
       zZeroMethod: 'touchplate', touchPlateEnabled: true, touchPlateThickness: 12.7,
       touchPlateProbeDistance: 25, touchPlateProbeFeed: 80, touchPlateRetractDistance: 2,
+      safeOffCommands: '',
     });
+  });
+
+  it('normalizes extra safe-off commands (max 4, sanitized)', () => {
+    expect(normalizeSafeOffCommands(' m9 ; M280 P0 S0 \n M107 ; M42 P5 S0 ; M999 '))
+      .toBe('m9; M280 P0 S0; M107; M42 P5 S0');
+    expect(normalizeSafeOffCommands('M9; M280 P0 S0!')).toBe('M9; M280 P0 S0');
   });
 
   it('exposes editable device settings in firmware and the Settings view', () => {

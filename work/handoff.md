@@ -1,4 +1,10 @@
 # Handoff
+## 2026-12-18 - G-code M03/M05/M280/M8/M9/M400 Parsing & Configurable Safe-Off Commands
+
+- `www/lib/gcode-core.mjs`, `www/lib/tool-change-settings.js`, `www/index.html`, `src/main.cpp`, `test/ui/gcode-core.test.mjs`, `test/ui/tool-change-settings.test.mjs`, `www/files.html`, `www/preview.html`:
+  - Fixed leading-zero `M03`/`M04`/`M05` and `M8`/`M9`/`M280`/`M400` parsing in `gcode-core.mjs`, added optional `safeOffCommands` (`M9; M280 P0 S0`, max 4 commands) to `ToolChangeSettings` (UI + NVS + `Stop`/`Pause`/`M6` safety sequences), and bumped to `UI 2026.12.18-5`.
+- `esp32cnc-pro`: Documented the Universal Multi-Head / Tool Actuation & Layer Mapping design in `docs/epics/universal-tool-management.md`.
+
 ## 2026-12-18 - Generic Bottom Right-Edge Workbench Slot & Pro Cut-Simulator Tab
 
 - `www/preview.css`, `www/preview.js`, `www/index.html`, `www/files.html`, `www/preview.html`:

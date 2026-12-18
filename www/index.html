@@ -4,13 +4,13 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>G-code CNC</title>
-    <link rel="stylesheet" href="/style.css?v=20261218-4">
+    <link rel="stylesheet" href="/style.css?v=20261218-5">
   </head>
   <body>
     <main class="app shell-app">
       <header class="status-header">
         <div>
-          <p class="eyebrow">G-code CNC · <span id="ui-version-badge">UI 2026.12.18-4</span></p>
+          <p class="eyebrow">G-code CNC · <span id="ui-version-badge">UI 2026.12.18-5</span></p>
           <h1 id="page-title">Files</h1>
           <p id="health">Connecting...</p>
           <span id="controller-comm-status" class="status-badge connected">Controller: CONNECTED</span>
@@ -286,6 +286,10 @@
               <label>Probe feed <input name="touchPlateProbeFeed" type="number" min="1" max="1000" step="1" required></label>
               <label>Retract after contact <input name="touchPlateRetractDistance" type="number" min="0.1" max="20" step="0.1" required></label>
             </div>
+            <label for="tool-change-safe-off">Extra safe-off commands (optional)
+              <input id="tool-change-safe-off" name="safeOffCommands" type="text" maxlength="160" placeholder="e.g. M9; M280 P0 S0">
+            </label>
+            <p class="form-hint">Semicolon-separated commands (max 4) sent after M5 on Stop, Pause, and M6 tool change (e.g. air assist off, servo pen up).</p>
             <button type="submit" data-requires-live-control>Save Tool Change Settings</button>
           </form>
           <p id="tool-change-settings-result" class="form-hint">Loading tool-change settings...</p>
@@ -397,9 +401,9 @@
 
     <nav class="bottom-nav" aria-label="Primary"></nav>
 
-    <script type="module" src="/skin-init.js?v=20261218-4"></script>
-    <script src="/telemetry.js?v=20261218-4"></script>
-    <script src="/machine-bar.js?v=20261218-4"></script>
-    <script src="/app.js?v=20261218-4"></script>
+    <script type="module" src="/skin-init.js?v=20261218-5"></script>
+    <script src="/telemetry.js?v=20261218-5"></script>
+    <script src="/machine-bar.js?v=20261218-5"></script>
+    <script src="/app.js?v=20261218-5"></script>
   </body>
 </html>

@@ -674,6 +674,7 @@ struct ToolChangeSettings {
   float touchPlateProbeDistance = 30.0f;
   float touchPlateProbeFeed = 100.0f;
   float touchPlateRetractDistance = 3.0f;
+  String safeOffCommands = "";
 };
 
 WebServer server(80);
@@ -4482,6 +4483,7 @@ String toolChangeSettingsJson() {
   json += ",\"touchPlateProbeDistance\":" + String(toolChangeSettings.touchPlateProbeDistance, 3);
   json += ",\"touchPlateProbeFeed\":" + String(toolChangeSettings.touchPlateProbeFeed, 1);
   json += ",\"touchPlateRetractDistance\":" + String(toolChangeSettings.touchPlateRetractDistance, 3);
+  json += ",\"safeOffCommands\":\"" + jsonEscape(toolChangeSettings.safeOffCommands) + "\"";
   json += "}";
   return json;
 }
@@ -4498,7 +4500,69 @@ void saveToolChangeSettings() {
   toolChangePrefs.putFloat("tpDist", toolChangeSettings.touchPlateProbeDistance);
   toolChangePrefs.putFloat("tpFeed", toolChangeSettings.touchPlateProbeFeed);
   toolChangePrefs.putFloat("tpRetract", toolChangeSettings.touchPlateRetractDistance);
+  toolChangePrefs.putString("safeOff", toolChangeSettings.safeOffCommands);
   toolChangePrefs.end();
+}
+
+String sanitizeSafeOffCommands(const String &raw) {
+  String out = "";
+  String token = "";
+  uint8_t count = 0;
+  bool lastSpace = false;
+  auto flushToken = [&]() {
+    token.trim();
+    if (token.length() == 0 || count >= 4) {
+      token = "";
+      lastSpace = false;
+      return;
+    }
+    const String candidate = out.length() > 0 ? (out + "; " + token) : token;
+    if (candidate.length() <= 160) {
+      out = candidate;
+      count += 1;
+    }
+    token = "";
+    lastSpace = false;
+  };
+  for (size_t i = 0; i < raw.length(); ++i) {
+    const char c = raw[i];
+    if (c == ';' || c == '\r' || c == '\n') {
+      flushToken();
+      if (count >= 4) break;
+      continue;
+    }
+    if (c == ' ' || c == '\t') {
+      if (token.length() > 0 && !lastSpace) {
+        token += ' ';
+        lastSpace = true;
+      }
+      continue;
+    }
+    const bool allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                         (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-';
+    if (allowed) {
+      token += c;
+      lastSpace = false;
+    }
+  }
+  flushToken();
+  return out;
+}
+
+bool isConfiguredSafeOffCommand(const String &upperCmd) {
+  if (toolChangeSettings.safeOffCommands.length() == 0 || upperCmd.length() == 0) return false;
+  const String &list = toolChangeSettings.safeOffCommands;
+  int start = 0;
+  while (start <= static_cast<int>(list.length())) {
+    const int sep = list.indexOf(';', start);
+    String tok = sep >= 0 ? list.substring(start, sep) : list.substring(start);
+    tok.trim();
+    tok.toUpperCase();
+    if (tok.length() > 0 && tok == upperCmd) return true;
+    if (sep < 0) break;
+    start = sep + 1;
+  }
+  return false;
 }
 
 void loadToolChangeSettings() {
@@ -4513,6 +4577,7 @@ void loadToolChangeSettings() {
   toolChangeSettings.touchPlateProbeDistance = toolChangePrefs.getFloat("tpDist", 30.0f);
   toolChangeSettings.touchPlateProbeFeed = toolChangePrefs.getFloat("tpFeed", 100.0f);
   toolChangeSettings.touchPlateRetractDistance = toolChangePrefs.getFloat("tpRetract", 3.0f);
+  toolChangeSettings.safeOffCommands = sanitizeSafeOffCommands(toolChangePrefs.getString("safeOff", ""));
   toolChangePrefs.end();
   if (toolChangeSettings.handling != "park") toolChangeSettings.handling = "pause";
   if (toolChangeSettings.zZeroMethod != "touchplate" || !toolChangeSettings.touchPlateEnabled) {
@@ -5133,6 +5198,20 @@ void queuePriorityCommands(const char *first, const char *second = nullptr) {
   jobStatus.lastPriorityError = "";
 }
 
+void appendSafeOffPriorityCommands() {
+  if (toolChangeSettings.safeOffCommands.length() == 0) return;
+  const String &list = toolChangeSettings.safeOffCommands;
+  int start = 0;
+  while (start <= static_cast<int>(list.length())) {
+    const int sep = list.indexOf(';', start);
+    String tok = sep >= 0 ? list.substring(start, sep) : list.substring(start);
+    tok.trim();
+    if (tok.length() > 0) appendPriorityCommand(tok.c_str());
+    if (sep < 0) break;
+    start = sep + 1;
+  }
+}
+
 void startNextPriorityCommand() {
   if (priorityCommandIndex >= priorityCommandCount) {
     jobStatus.priorityCommandInProgress = false;
@@ -5145,7 +5224,7 @@ void startNextPriorityCommand() {
   upperCmd.toUpperCase();
   upperCmd.trim();
 
-  if (upperCmd == "M410" || upperCmd == "M5") {
+  if (upperCmd == "M410" || upperCmd == "M5" || isConfiguredSafeOffCommand(upperCmd)) {
     priorityClass = ControllerCommandClass::SafetyStop;
   } else if (jobIsActive() || jobStatus.state == JobRunnerState::Resuming || jobStatus.state == JobRunnerState::Pausing) {
     priorityClass = ControllerCommandClass::ManagedJobStream;
@@ -5241,6 +5320,7 @@ void startGrblStopPrioritySequence() {
   String writeErr;
   writeControllerRealtimeByte(0x18, ControllerCommandClass::SafetyStop, 0, true, writeErr);
   queuePriorityCommands("M5");
+  appendSafeOffPriorityCommands();
   drainMarlinInput();
   startNextPriorityCommand();
 }
@@ -5249,6 +5329,7 @@ void startImmediateStopPrioritySequence() {
   // Stop owns the UART immediately: discard any buffered response and replace lower-priority
   // controls (including M220 or a boundary-pause M400) before writing M410 here.
   queuePriorityCommands("M410", "M5");
+  appendSafeOffPriorityCommands();
   drainMarlinInput();
   startNextPriorityCommand();
 }
@@ -6721,6 +6802,20 @@ void sendImmediateJobSafetyM5(const String &reason) {
   // acknowledge, but spindle shutdown must still be attempted immediately.
   String writeErr;
   writeControllerLine("M5", ControllerCommandClass::SafetyStop, true, writeErr);
+  if (toolChangeSettings.safeOffCommands.length() > 0) {
+    const String &list = toolChangeSettings.safeOffCommands;
+    int start = 0;
+    while (start <= static_cast<int>(list.length())) {
+      const int sep = list.indexOf(';', start);
+      String tok = sep >= 0 ? list.substring(start, sep) : list.substring(start);
+      tok.trim();
+      if (tok.length() > 0) {
+        writeControllerLine(tok, ControllerCommandClass::SafetyStop, true, writeErr);
+      }
+      if (sep < 0) break;
+      start = sep + 1;
+    }
+  }
   logJobEvent("immediate M5: " + reason);
 }
 
@@ -6894,6 +6989,7 @@ void processJobRunner() {
 
   if (jobStatus.state == JobRunnerState::Pausing && !jobWaitingForOk) {
     queuePriorityCommands("M400");
+    appendSafeOffPriorityCommands();
     jobStatus.streamingPausedReason =
         "Pause pending at the next command boundary; waiting for Marlin motion to finish.";
     touchJobStatus();
@@ -6962,6 +7058,7 @@ void processJobRunner() {
     touchJobProgress();
     if (jobStatus.state == JobRunnerState::Pausing) {
       queuePriorityCommands("M400");
+      appendSafeOffPriorityCommands();
       jobStatus.streamingPausedReason =
           "Pause pending at the next command boundary; waiting for Marlin motion to finish.";
       touchJobStatus();
@@ -7756,6 +7853,7 @@ bool beginToolChange(const String &line) {
     setJobError("Tool-change stop sequence is too large for priority queue");
     return false;
   }
+  appendSafeOffPriorityCommands();
 
   if (toolChangeSettings.handling == "park") {
     String parkError;
@@ -7857,6 +7955,9 @@ void handleToolChangeSettingsPut() {
   toolChangeSettings.touchPlateProbeDistance = probeDistance;
   toolChangeSettings.touchPlateProbeFeed = probeFeed;
   toolChangeSettings.touchPlateRetractDistance = retractDistance;
+  if (body.indexOf("\"safeOffCommands\"") >= 0) {
+    toolChangeSettings.safeOffCommands = sanitizeSafeOffCommands(extractJsonString(body, "safeOffCommands"));
+  }
   saveToolChangeSettings();
   server.send(200, "application/json", "{\"ok\":true,\"settings\":" + toolChangeSettingsJson() + "}");
 }

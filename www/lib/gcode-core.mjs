@@ -50,7 +50,8 @@ function addSegment(segments, bounds, from, to, rapid, feedrate = null) {
 function unsupportedKey(code) {
   if (/^G0?0$/.test(code) || /^G0?1$/.test(code) || /^G0?2$/.test(code) || /^G0?3$/.test(code)) return '';
   if (['G20', 'G21', 'G54', 'G90', 'G91'].includes(code)) return '';
-  if (['M3', 'M4', 'M5'].includes(code)) return '';
+  if (/^M0?[345]$/.test(code)) return '';
+  if (/^M0?[89]$/.test(code) || code === 'M280' || code === 'M400') return '';
   return code;
 }
 
@@ -129,7 +130,7 @@ export function parseGcode(text) {
         analysis.hasG54 = true;
       } else if (/^G5[5-9](?:\.[1-3])?$/.test(code)) {
         nonDefaultWorkspaceCommands.push(code);
-      } else if (code === 'M3' || code === 'M4') {
+      } else if (/^M0?[34]$/.test(code)) {
         analysis.hasSpindleOn = true;
       } else {
         const key = unsupportedKey(code);

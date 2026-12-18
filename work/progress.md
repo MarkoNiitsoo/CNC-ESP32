@@ -1,4 +1,11 @@
 # Progress
+## 2026-12-18 - G-code M03/M05/M280/M8/M9/M400 Parsing & Configurable Safe-Off Commands
+
+- `www/lib/gcode-core.mjs`, `test/ui/gcode-core.test.mjs`: Recognized leading-zero `M03`/`M04`/`M05` (`hasSpindleOn: true`) and `M8`/`M08`/`M9`/`M09`/`M280`/`M400` so dual-head laser + servo-pen LightBurn/Marlin files parse cleanly without false unsupported-command noise.
+- `www/lib/tool-change-settings.js`, `www/index.html`, `src/main.cpp`, `test/ui/tool-change-settings.test.mjs`: Added optional `safeOffCommands` (max 4 semicolon-separated G-code commands, default `""`, NVS-persisted) to `ToolChangeSettings` and appended them to `Stop`, `Pause`, `M6`, and `sendImmediateJobSafetyM5()` safety sequences.
+- Companion `esp32cnc-pro`: Documented the Universal Multi-Head, Tool Actuation & Layer Mapping architecture (`US-07`/`US-08` extension) in `docs/epics/universal-tool-management.md`.
+- Bumped Core UI version to `UI 2026.12.18-5` via `npm run ui:version`.
+
 ## 2026-12-18 - Generic Bottom Right-Edge Workbench Slot & Pro Cut-Simulator Tab
 
 - `www/preview.css`: Added `.edge-handle-slot` and `body.workbench-page.has-bottom-edge-slot` offsets so an optional overlay plugin tab sits at the very bottom of the right-edge tab rail (below `View`), while Core's 4-tab layout stays unchanged when no slot plugin is present.
