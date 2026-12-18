@@ -1,4 +1,10 @@
 # Handoff
+## 2026-12-18 - Dynamic Settings/Prepare Panel Slots, Fail-Safe Laser API & Pro Multi-Head Tool Library
+
+- `src/main.cpp`, `dev/mock-server.mjs`, `www/index.html`, `www/app.js`, `www/preview.js`, `www/files.html`, `www/preview.html`:
+  - Added fail-safe `/api/laser*` endpoints (`GET /api/laser`, `POST /api/laser/focus`, `/test-fire`, `/off`) with auto-shutoff on motion/timeout/Stop, plus generic `#settings-panels-slot` and Workbench `prepare-panel` plugin slots (`UI 2026.12.18-6`).
+- `esp32cnc-pro`: Wired `Tool Library` (`US-07`, `mountMode`, `offset`, `actuation`, `safeOff`) and `Laser` (`US-11`, `M3`/`M106`, `0–255` default, focus/test-fire) Settings panels and the Workbench `Layer → Tool` compiler (`layer-tool-compiler.js` + `workbench-layers.js`) with unit tests.
+
 ## 2026-12-18 - G-code M03/M05/M280/M8/M9/M400 Parsing & Configurable Safe-Off Commands
 
 - `www/lib/gcode-core.mjs`, `www/lib/tool-change-settings.js`, `www/index.html`, `src/main.cpp`, `test/ui/gcode-core.test.mjs`, `test/ui/tool-change-settings.test.mjs`, `www/files.html`, `www/preview.html`:

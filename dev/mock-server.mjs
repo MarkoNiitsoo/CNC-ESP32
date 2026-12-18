@@ -1480,6 +1480,33 @@ export async function createMockServer(options = {}) {
         Object.assign(env.toolChangeSettings, settings);
         return json(res, 200, { ok: true, settings });
       }
+      if (req.method === 'GET' && pathname === '/api/laser') {
+        return json(res, 200, { ok: true, focusActive: false, testFireActive: false, testFireRemainingMs: 0, lastCommand: '' });
+      }
+      if (req.method === 'POST' && pathname === '/api/laser/focus') {
+        const body = await readJson(req);
+        const active = body.active === true;
+        return json(res, 200, {
+          ok: true,
+          focusActive: active,
+          testFireActive: false,
+          testFireRemainingMs: 0,
+          lastCommand: active ? `${body.command === 'M106' ? 'M106' : 'M3'} S${Number(body.powerS) || 0}` : 'M5',
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/laser/test-fire') {
+        const body = await readJson(req);
+        return json(res, 200, {
+          ok: true,
+          focusActive: false,
+          testFireActive: true,
+          testFireRemainingMs: Math.min(2000, Math.max(50, Number(body.durationMs) || 250)),
+          lastCommand: `${body.command === 'M106' ? 'M106' : 'M3'} S${Number(body.powerS) || 0}`,
+        });
+      }
+      if (req.method === 'POST' && pathname === '/api/laser/off') {
+        return json(res, 200, { ok: true, focusActive: false, testFireActive: false, testFireRemainingMs: 0, lastCommand: 'M5' });
+      }
       if (req.method === 'POST' && pathname === '/api/machine/refresh') {
         const isGrbl = env.controller.activeType === 'grbl';
         env.activeBackend().execute(isGrbl ? '$I' : 'M115');

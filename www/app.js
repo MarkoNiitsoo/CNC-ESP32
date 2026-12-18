@@ -1596,8 +1596,76 @@ modulesListEl?.addEventListener('click', (event) => {
   }
 });
 
+const mountedSettingsPanels = new Map();
+const loadingSettingsPanels = new Set();
+
+function appVersionSearchSuffix() {
+  try {
+    const badge = document.querySelector('#ui-version-badge')?.textContent || '';
+    const m = badge.match(/UI\s+(\d{4})\.(\d{2})\.(\d{2})-(\d+)/);
+    return m ? `?v=${m[1]}${m[2]}${m[3]}-${m[4]}` : '';
+  } catch (err) {
+    return '';
+  }
+}
+
+async function syncSettingsPanelSlots(detail = window.CncModules?.getState?.()) {
+  const slotEl = document.querySelector('#settings-panels-slot');
+  if (!slotEl) return;
+  const mods = (detail?.modules || [])
+    .filter((m) => m?.settingsPanel?.script)
+    .sort((a, b) => (Number(a.settingsPanel.order) || 50) - (Number(b.settingsPanel.order) || 50));
+  const wantedIds = new Set(mods.map((m) => m.id));
+
+  for (const [id, entry] of mountedSettingsPanels.entries()) {
+    if (!wantedIds.has(id)) {
+      entry.plugin?.unmount?.();
+      entry.wrapper?.remove();
+      mountedSettingsPanels.delete(id);
+    }
+  }
+
+  const versionSuffix = appVersionSearchSuffix();
+  for (const mod of mods) {
+    if (mountedSettingsPanels.has(mod.id)) {
+      mountedSettingsPanels.get(mod.id)?.plugin?.syncLockState?.();
+      continue;
+    }
+    if (loadingSettingsPanels.has(mod.id)) continue;
+    loadingSettingsPanels.add(mod.id);
+    try {
+      const rawScript = mod.settingsPanel.script;
+      const importUrl = versionSuffix && !rawScript.includes('?') ? `${rawScript}${versionSuffix}` : rawScript;
+      const loaded = await import(/* @vite-ignore */ importUrl);
+      if (typeof loaded?.mountSettingsPanel === 'function') {
+        const wrapper = document.createElement('div');
+        wrapper.dataset.settingsModule = mod.id;
+        wrapper.dataset.order = String(Number(mod.settingsPanel.order) || 50);
+        const beforeNode = [...slotEl.children].find((child) => Number(child.dataset.order || 50) > Number(wrapper.dataset.order));
+        if (beforeNode) slotEl.insertBefore(wrapper, beforeNode);
+        else slotEl.appendChild(wrapper);
+
+        const plugin = loaded.mountSettingsPanel({
+          host: wrapper,
+          moduleId: mod.id,
+          isUnlocked: () => (window.CncModules ? window.CncModules.isUnlocked(mod.id) : false),
+          openLicenseDialog: () => window.CncModules?.openLicenseDialog?.(mod.id),
+        });
+        mountedSettingsPanels.set(mod.id, { plugin, wrapper });
+      }
+    } catch (err) {
+      console.warn(`Settings panel load failed (${mod.id}):`, err);
+    } finally {
+      loadingSettingsPanels.delete(mod.id);
+    }
+  }
+}
+
+void syncSettingsPanelSlots();
+
 window.addEventListener('cnc-modules-changed', (event) => {
   renderModulesLicensePanel(event.detail);
+  void syncSettingsPanelSlots(event.detail);
 });
 
 function applyControllerCapabilitiesToSettings(ctrl) {

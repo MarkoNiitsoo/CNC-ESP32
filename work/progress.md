@@ -1,4 +1,11 @@
 # Progress
+## 2026-12-18 - Dynamic Settings/Prepare Panel Slots, Fail-Safe Laser API & Pro Multi-Head Tool Library
+
+- `src/main.cpp`, `dev/mock-server.mjs`: Added fail-safe `/api/laser` (`GET`), `/api/laser/focus` (`POST`), `/api/laser/test-fire` (`POST`), and `/api/laser/off` (`POST`) endpoints guarded by `requireProFeature("laser")`, with automatic beam shutoff in `processLaserBeamSafety()` on motion start, timeout (`2 s` test-fire / `120 s` focus), and Stop/E-Stop.
+- `www/index.html`, `www/app.js`, `www/preview.js`: Added generic `#settings-panels-slot` (`mountSettingsPanel`) and Workbench `prepare-panel` (`mountWorkbenchSlot`) dynamic plugin slots while keeping all Pro UI logic inside `esp32cnc-pro`.
+- Companion `esp32cnc-pro`: Extended `pro_www/lib/tool-library.js` with `mountMode` (`swappable` / `fixed_offset`), `actuation` (`laser_pwm`, `servo`, `digital_io`, `spindle_pwm`, `z_axis`), `safeOff`, and `/esp32-cnc/tools.json` persistence; added `pro_www/lib/layer-tool-compiler.js`, `pro_www/modules/tool-library/settings-panel.js`, `workbench-layers.js`, `pro_www/modules/laser/settings-panel.js`, and `test/layer-tool-compiler.test.mjs`.
+- Bumped Core UI version to `UI 2026.12.18-6` via `npm run ui:version`.
+
 ## 2026-12-18 - G-code M03/M05/M280/M8/M9/M400 Parsing & Configurable Safe-Off Commands
 
 - `www/lib/gcode-core.mjs`, `test/ui/gcode-core.test.mjs`: Recognized leading-zero `M03`/`M04`/`M05` (`hasSpindleOn: true`) and `M8`/`M08`/`M9`/`M09`/`M280`/`M400` so dual-head laser + servo-pen LightBurn/Marlin files parse cleanly without false unsupported-command noise.

@@ -677,6 +677,16 @@ struct ToolChangeSettings {
   String safeOffCommands = "";
 };
 
+bool laserFocusActive = false;
+unsigned long laserFocusEndMs = 0;
+bool laserTestFireActive = false;
+unsigned long laserTestFireEndMs = 0;
+String laserActiveOffCommand = "M5";
+bool laserActiveAirAssist = false;
+String laserLastCommand = "";
+constexpr uint32_t kLaserFocusMaxDurationMs = 120000;
+constexpr uint32_t kLaserTestFireMaxDurationMs = 2000;
+
 WebServer server(80);
 WebSocketsServer telemetrySocket(kTelemetryWebSocketPort);
 Preferences wifiPrefs;
@@ -1069,6 +1079,7 @@ bool beginToolChange(const String &line);
 void setJobError(const String &message, bool resetFeedOverride = true);
 void setJobCommunicationLost(const String &message, const String &failedCommandOverride = "");
 void sendImmediateJobSafetyM5(const String &reason);
+void stopLaserBeamForSafety(const char *reason);
 bool beginPersistentJobCheckpoint();
 void processPersistentJobCheckpoint();
 void clearPersistentJobCheckpoint();
@@ -5317,6 +5328,7 @@ void resetJobSubstates(JobSubstateResetScope scope) {
 }
 
 void startGrblStopPrioritySequence() {
+  stopLaserBeamForSafety("stop");
   String writeErr;
   writeControllerRealtimeByte(0x18, ControllerCommandClass::SafetyStop, 0, true, writeErr);
   queuePriorityCommands("M5");
@@ -5326,6 +5338,7 @@ void startGrblStopPrioritySequence() {
 }
 
 void startImmediateStopPrioritySequence() {
+  stopLaserBeamForSafety("stop");
   // Stop owns the UART immediately: discard any buffered response and replace lower-priority
   // controls (including M220 or a boundary-pause M400) before writing M410 here.
   queuePriorityCommands("M410", "M5");
@@ -5343,6 +5356,7 @@ void startImmediateStopPrioritySequence() {
 // Marlin kills (steppers and outputs disabled; a belt-suspended gantry may
 // drop), and the controller stays killed until M999 or a power cycle.
 void startHomingEmergencyStopSequence() {
+  stopLaserBeamForSafety("emergency stop");
   controllerKilledByEmergencyStop = true;
   queuePriorityCommands("M112");
   drainMarlinInput();
@@ -7574,6 +7588,184 @@ void handleModulesGet() {
   String out;
   serializeJson(doc, out);
   server.send(200, "application/json", out);
+}
+
+void stopLaserBeamForSafety(const char *reason) {
+  if (!laserFocusActive && !laserTestFireActive) return;
+  laserFocusActive = false;
+  laserFocusEndMs = 0;
+  laserTestFireActive = false;
+  laserTestFireEndMs = 0;
+  String writeErr;
+  const String offCmd = laserActiveOffCommand.length() > 0 ? laserActiveOffCommand : String("M5");
+  writeControllerLine(offCmd, ControllerCommandClass::SafetyStop, true, writeErr);
+  if (offCmd != "M5") {
+    writeControllerLine("M5", ControllerCommandClass::SafetyStop, true, writeErr);
+  }
+  if (laserActiveAirAssist) {
+    writeControllerLine("M9", ControllerCommandClass::SafetyStop, true, writeErr);
+    laserActiveAirAssist = false;
+  }
+  laserLastCommand = offCmd;
+  logSystemEvent(String("laser beam off: ") + (reason ? reason : "safety"));
+}
+
+void processLaserBeamSafety() {
+  if (!laserFocusActive && !laserTestFireActive) return;
+  const unsigned long now = millis();
+  if (jobIsActive() || jogIsActive()) {
+    stopLaserBeamForSafety("motion active");
+    return;
+  }
+  if (laserTestFireActive && static_cast<long>(now - laserTestFireEndMs) >= 0) {
+    stopLaserBeamForSafety("test-fire complete");
+    return;
+  }
+  if (laserFocusActive && static_cast<long>(now - laserFocusEndMs) >= 0) {
+    stopLaserBeamForSafety("focus timeout");
+  }
+}
+
+String laserStatusJson() {
+  processLaserBeamSafety();
+  const unsigned long now = millis();
+  unsigned long testRemainingMs = 0;
+  if (laserTestFireActive && static_cast<long>(laserTestFireEndMs - now) > 0) {
+    testRemainingMs = laserTestFireEndMs - now;
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["focusActive"] = laserFocusActive;
+  doc["testFireActive"] = laserTestFireActive;
+  doc["testFireRemainingMs"] = testRemainingMs;
+  doc["lastCommand"] = laserLastCommand;
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+bool checkLaserIdlePermission() {
+  String commError;
+  if (!checkCommandPermission(ControllerCommandClass::OrdinarySync, commError)) {
+    sendJsonError(503, commError);
+    return false;
+  }
+  if (otaActive || jobIsActive() || jogIsActive() ||
+      jobStatus.state == JobRunnerState::RecoveryRequired ||
+      operatorStopLatchBlocksMotion()) {
+    sendJsonError(409, "Laser beam control requires an idle, unlocked controller");
+    return false;
+  }
+  return true;
+}
+
+void handleLaserStatusGet() {
+  server.send(200, "application/json", laserStatusJson());
+}
+
+void handleLaserOffPost() {
+  if (!requireProFeature("laser")) return;
+  if (laserFocusActive || laserTestFireActive) {
+    stopLaserBeamForSafety("operator off");
+  } else {
+    String writeErr;
+    writeControllerLine("M5", ControllerCommandClass::SafetyStop, true, writeErr);
+    laserLastCommand = "M5";
+  }
+  server.send(200, "application/json", laserStatusJson());
+}
+
+void handleLaserFocusPost() {
+  if (!requireProFeature("laser")) return;
+  if (!server.hasArg("plain")) {
+    sendJsonError(400, "missing JSON body");
+    return;
+  }
+  const String body = server.arg("plain");
+  if (body.indexOf("\"active\"") < 0) {
+    sendJsonError(400, "missing active boolean field");
+    return;
+  }
+  const bool activate = extractJsonBool(body, "active", false);
+  if (!activate) {
+    stopLaserBeamForSafety("focus off");
+    if (laserLastCommand.length() == 0) {
+      String writeErr;
+      writeControllerLine("M5", ControllerCommandClass::SafetyStop, true, writeErr);
+      laserLastCommand = "M5";
+    }
+    server.send(200, "application/json", laserStatusJson());
+    return;
+  }
+  if (!checkLaserIdlePermission()) return;
+  int powerS = extractJsonInt(body, "powerS", 3);
+  if (powerS < 0) powerS = 0;
+  if (powerS > 10000) powerS = 10000;
+  String command = extractJsonString(body, "command");
+  command.toUpperCase();
+  command.trim();
+  if (command != "M106") command = "M3";
+  const bool autoAirAssist = extractJsonBool(body, "autoAirAssist", false);
+  String focusMode = extractJsonString(body, "focusMode");
+  focusMode.toLowerCase();
+  const float focusHeightMm = extractJsonFloat(body, "focusHeightMm", 0.0f);
+
+  String resp;
+  if (focusMode == "auto" && isfinite(focusHeightMm) && fabsf(focusHeightMm) > 0.001f) {
+    sendMarlinControlCommand("G90", resp);
+    sendMarlinControlCommand("G0 Z" + String(focusHeightMm, 2) + " F600", resp);
+  }
+  laserActiveOffCommand = (command == "M106") ? "M107" : "M5";
+  laserActiveAirAssist = autoAirAssist;
+  if (autoAirAssist) {
+    sendMarlinControlCommand("M8", resp);
+  }
+  const String beamCmd = command + " S" + String(powerS);
+  if (!sendMarlinControlCommand(beamCmd, resp)) {
+    stopLaserBeamForSafety("focus send failed");
+    sendJsonError(502, "Failed to send laser focus command to controller");
+    return;
+  }
+  laserFocusActive = true;
+  laserFocusEndMs = millis() + kLaserFocusMaxDurationMs;
+  laserTestFireActive = false;
+  laserTestFireEndMs = 0;
+  laserLastCommand = beamCmd;
+  server.send(200, "application/json", laserStatusJson());
+}
+
+void handleLaserTestFirePost() {
+  if (!requireProFeature("laser")) return;
+  if (!checkLaserIdlePermission()) return;
+  const String body = server.hasArg("plain") ? server.arg("plain") : String("{}");
+  int powerS = extractJsonInt(body, "powerS", 5);
+  if (powerS < 0) powerS = 0;
+  if (powerS > 10000) powerS = 10000;
+  int durationMs = extractJsonInt(body, "durationMs", 250);
+  if (durationMs < 50) durationMs = 50;
+  if (durationMs > static_cast<int>(kLaserTestFireMaxDurationMs)) {
+    durationMs = static_cast<int>(kLaserTestFireMaxDurationMs);
+  }
+  String command = extractJsonString(body, "command");
+  command.toUpperCase();
+  command.trim();
+  if (command != "M106") command = "M3";
+
+  laserActiveOffCommand = (command == "M106") ? "M107" : "M5";
+  laserActiveAirAssist = false;
+  const String beamCmd = command + " S" + String(powerS);
+  String resp;
+  if (!sendMarlinControlCommand(beamCmd, resp)) {
+    stopLaserBeamForSafety("test-fire send failed");
+    sendJsonError(502, "Failed to send laser test-fire command to controller");
+    return;
+  }
+  laserTestFireActive = true;
+  laserTestFireEndMs = millis() + static_cast<unsigned long>(durationMs);
+  laserFocusActive = false;
+  laserFocusEndMs = 0;
+  laserLastCommand = beamCmd;
+  server.send(200, "application/json", laserStatusJson());
 }
 
 String sanitizeVendorId(const String &raw) {
@@ -14570,6 +14762,10 @@ void startHttpServer() {
   operatorRoute("/api/device", HTTP_PATCH, handleDeviceUpdate);
   httpRoute("/api/brand", HTTP_GET, handleBrandGet);
   httpRoute("/api/modules", HTTP_GET, handleModulesGet);
+  httpRoute("/api/laser", HTTP_GET, handleLaserStatusGet);
+  operatorRoute("/api/laser/focus", HTTP_POST, handleLaserFocusPost);
+  operatorRoute("/api/laser/test-fire", HTTP_POST, handleLaserTestFirePost);
+  operatorRoute("/api/laser/off", HTTP_POST, handleLaserOffPost);
   httpRoute("/api/license", HTTP_GET, handleLicenseGet);
   operatorRoute("/api/license", HTTP_POST, handleLicensePost);
   operatorRoute("/api/license", HTTP_DELETE, handleLicenseDelete);
@@ -14947,6 +15143,7 @@ void loop() {
   processMarlinAutoreportControl();
   processIdleMarlinAutoreport();
   flushWsConnectionLog();
+  processLaserBeamSafety();
   cncModuleRegistry.dispatchLoop(millis());
 
   if (rebootAtMs > 0 && millis() >= rebootAtMs) {

@@ -256,6 +256,8 @@ let currentMachineFrame = null;
 let workbenchOverlayPlugin = null;
 let workbenchOverlayPluginScript = '';
 let workbenchOverlayPluginLoading = false;
+const workbenchPanelPlugins = new Map();
+const workbenchPanelLoading = new Set();
 let animatedToolPosition = null;
 let jogGotoAnimatedPosition = null;
 let jogGotoAnimationFrame = 0;
@@ -7358,6 +7360,7 @@ async function loadPreview() {
   sourceToolpathModel = sourceRun.model;
   sourceParsed = sourceRun.parsed;
   sourcePreviewSummaryData = sourceRun.summary;
+  workbenchPanelPlugins.forEach((entry) => entry?.plugin?.onSourceLoaded?.());
   await reconcilePlacementIntentOnLoad({
     preserveGeneratedActiveRun: metadataResult.status === 'loaded',
   });
@@ -8206,51 +8209,100 @@ refreshWorkAreasList();
 
 async function syncWorkbenchSlots() {
   const mods = window.CncModules?.getState?.()?.modules || [];
-  const slotMod = mods.find((m) => m?.workbenchSlot?.slot && (m.workbenchSlot.script || m.entry));
+  const versionSuffix = new URL(import.meta.url).search || '';
+
+  const slotMod = mods.find((m) => m?.workbenchSlot?.slot === 'cut-simulator' && (m.workbenchSlot.script || m.entry));
   if (!slotMod) {
     workbenchOverlayPlugin?.unmount?.();
     workbenchOverlayPlugin = null;
     workbenchOverlayPluginScript = '';
     document.body.classList.remove('has-bottom-edge-slot');
-    return;
-  }
-  const rawScript = slotMod.workbenchSlot.script || slotMod.entry;
-  if (rawScript === workbenchOverlayPluginScript && workbenchOverlayPlugin) {
-    workbenchOverlayPlugin.syncLockState?.();
-    return;
-  }
-  if (workbenchOverlayPluginLoading) return;
-  workbenchOverlayPluginLoading = true;
-  try {
-    const versionSuffix = new URL(import.meta.url).search || '';
-    const importUrl = versionSuffix && !rawScript.includes('?') ? `${rawScript}${versionSuffix}` : rawScript;
-    const mod = await import(/* @vite-ignore */ importUrl);
-    if (typeof mod?.mountWorkbenchSlot === 'function') {
-      workbenchOverlayPlugin?.unmount?.();
-      workbenchOverlayPlugin = mod.mountWorkbenchSlot({
-        host: document.querySelector('#canvas-toolbar') || document.body,
-        moduleId: slotMod.id,
-        slot: slotMod.workbenchSlot.slot,
-        isUnlocked: () => (window.CncModules ? window.CncModules.isUnlocked(slotMod.id) : false),
-        openLicenseDialog: () => window.CncModules?.openLicenseDialog?.(slotMod.id),
-        getSegments: () => {
-          const plan = currentDisplayPlan();
-          return (plan.mode === 'placement-preview' ? transformedPreview?.segments : null) || parsed?.segments || [];
-        },
-        getBounds: () => {
-          const plan = currentDisplayPlan();
-          return (plan.mode === 'placement-preview' ? transformedPreview?.bounds : null) || parsed?.bounds || null;
-        },
-        getJobState: () => jobState,
-        requestDraw: () => draw(),
-        setTabVisible: (visible) => document.body.classList.toggle('has-bottom-edge-slot', Boolean(visible)),
-      });
-      workbenchOverlayPluginScript = rawScript;
+  } else {
+    const rawScript = slotMod.workbenchSlot.script || slotMod.entry;
+    if (rawScript === workbenchOverlayPluginScript && workbenchOverlayPlugin) {
+      workbenchOverlayPlugin.syncLockState?.();
+    } else if (!workbenchOverlayPluginLoading) {
+      workbenchOverlayPluginLoading = true;
+      try {
+        const importUrl = versionSuffix && !rawScript.includes('?') ? `${rawScript}${versionSuffix}` : rawScript;
+        const mod = await import(/* @vite-ignore */ importUrl);
+        if (typeof mod?.mountWorkbenchSlot === 'function') {
+          workbenchOverlayPlugin?.unmount?.();
+          workbenchOverlayPlugin = mod.mountWorkbenchSlot({
+            host: document.querySelector('#canvas-toolbar') || document.body,
+            moduleId: slotMod.id,
+            slot: slotMod.workbenchSlot.slot,
+            isUnlocked: () => (window.CncModules ? window.CncModules.isUnlocked(slotMod.id) : false),
+            openLicenseDialog: () => window.CncModules?.openLicenseDialog?.(slotMod.id),
+            getSegments: () => {
+              const plan = currentDisplayPlan();
+              return (plan.mode === 'placement-preview' ? transformedPreview?.segments : null) || parsed?.segments || [];
+            },
+            getBounds: () => {
+              const plan = currentDisplayPlan();
+              return (plan.mode === 'placement-preview' ? transformedPreview?.bounds : null) || parsed?.bounds || null;
+            },
+            getJobState: () => jobState,
+            requestDraw: () => draw(),
+            setTabVisible: (visible) => document.body.classList.toggle('has-bottom-edge-slot', Boolean(visible)),
+          });
+          workbenchOverlayPluginScript = rawScript;
+        }
+      } catch (err) {
+        console.warn('Workbench slot load failed:', err);
+      } finally {
+        workbenchOverlayPluginLoading = false;
+      }
     }
-  } catch (err) {
-    console.warn('Workbench slot load failed:', err);
-  } finally {
-    workbenchOverlayPluginLoading = false;
+  }
+
+  const panelMods = mods.filter((m) => m?.workbenchSlot?.slot === 'prepare-panel' && (m.workbenchSlot.script || m.entry));
+  const wantedPanelIds = new Set(panelMods.map((m) => m.id));
+  for (const [id, entry] of workbenchPanelPlugins.entries()) {
+    if (!wantedPanelIds.has(id)) {
+      entry.plugin?.unmount?.();
+      entry.wrapper?.remove();
+      workbenchPanelPlugins.delete(id);
+    }
+  }
+  const prepareContainer = document.querySelector('#readiness-drawer-content');
+  for (const pMod of panelMods) {
+    if (workbenchPanelPlugins.has(pMod.id)) {
+      workbenchPanelPlugins.get(pMod.id)?.plugin?.syncLockState?.();
+      continue;
+    }
+    if (!prepareContainer || workbenchPanelLoading.has(pMod.id)) continue;
+    workbenchPanelLoading.add(pMod.id);
+    try {
+      const rawScript = pMod.workbenchSlot.script || pMod.entry;
+      const importUrl = versionSuffix && !rawScript.includes('?') ? `${rawScript}${versionSuffix}` : rawScript;
+      const loaded = await import(/* @vite-ignore */ importUrl);
+      if (typeof loaded?.mountWorkbenchSlot === 'function') {
+        const wrapper = document.createElement('div');
+        wrapper.dataset.workbenchPanelModule = pMod.id;
+        const preflightEl = prepareContainer.querySelector('.preflight-panel');
+        if (preflightEl) prepareContainer.insertBefore(wrapper, preflightEl);
+        else prepareContainer.appendChild(wrapper);
+
+        const plugin = loaded.mountWorkbenchSlot({
+          host: wrapper,
+          moduleId: pMod.id,
+          isUnlocked: () => (window.CncModules ? window.CncModules.isUnlocked(pMod.id) : false),
+          openLicenseDialog: () => window.CncModules?.openLicenseDialog?.(pMod.id),
+          getSourceText: () => sourceGcodeText,
+          getSourcePath: () => filePath,
+          getJobState: () => jobState,
+          openCompiledPath: (compiledPath) => {
+            window.location.href = `/preview.html?path=${encodeURIComponent(compiledPath)}`;
+          },
+        });
+        workbenchPanelPlugins.set(pMod.id, { plugin, wrapper });
+      }
+    } catch (err) {
+      console.warn(`Workbench panel load failed (${pMod.id}):`, err);
+    } finally {
+      workbenchPanelLoading.delete(pMod.id);
+    }
   }
 }
 
