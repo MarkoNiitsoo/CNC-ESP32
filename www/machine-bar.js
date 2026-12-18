@@ -711,14 +711,27 @@
     return machineBoundsPromise;
   }
 
+  function axisShiftedByWorkZero(axisMin, workZeroValue) {
+    const min = Number(axisMin);
+    const zero = Number(workZeroValue);
+    if (!Number.isFinite(min) || !Number.isFinite(zero) || Math.abs(zero) <= 0.05) return false;
+    return Math.abs(min) > 0.5 && Math.abs(min + zero) <= 0.5;
+  }
+
   function workAreaBounds() {
     const b = STATE.machineBounds;
     const wz = STATE.frame?.workZeroValid === true ? STATE.frame?.workZeroMachine : null;
     const result = {};
     if (b) {
-      const shiftX = b.fullAlreadyMachineCoords && Number.isFinite(Number(wz?.x)) ? Number(wz.x) : 0;
-      const shiftY = b.fullAlreadyMachineCoords && Number.isFinite(Number(wz?.y)) ? Number(wz.y) : 0;
-      const shiftZ = b.fullAlreadyMachineCoords && Number.isFinite(Number(wz?.z)) ? Number(wz.z) : 0;
+      const shiftFor = (min, zeroVal) => {
+        const z = Number(zeroVal);
+        if (!Number.isFinite(z)) return 0;
+        if (!b.fullAlreadyMachineCoords && axisShiftedByWorkZero(min, z)) return 0;
+        return z;
+      };
+      const shiftX = shiftFor(b.xMin, wz?.x);
+      const shiftY = shiftFor(b.yMin, wz?.y);
+      const shiftZ = shiftFor(b.zMin, wz?.z);
       result.x = { min: b.xMin - shiftX, max: b.xMax - shiftX };
       result.y = { min: b.yMin - shiftY, max: b.yMax - shiftY };
       result.z = { min: b.zMin - shiftZ, max: b.zMax - shiftZ };

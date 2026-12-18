@@ -1,4 +1,13 @@
 # Progress
+## 2026-12-18 - Fix Boot-Time M115 Machine-Bed Bounds Shift & Recovery Marker Overlap
+
+- `www/lib/workbench-ui.js`: Added `isAxisShiftedByWorkZero()` and `normalizeMachineBounds()` so boot-time Marlin `M115` bounds (already in native machine coordinates `0..max`) are not double-shifted by `workZeroMachine`, while post-`G92` logical `M115` bounds (`xMin ≈ -workZero.x`) still restore cleanly to machine coordinates.
+- `www/preview.js`: Updated `loadMachineLimits()` to use `normalizeMachineBounds()`, initialized `currentMachineFrame` before `await loadMachineLimits()` in `loadPreview()`, and separated overlapping `INTERRUPTED` / `RESUME AT SAFE Z` canvas labels when markers are within 18 px.
+- `www/machine-bar.js`: Updated `workAreaBounds()` with `axisShiftedByWorkZero()` so Go-to-XYZ validation subtracts `workZeroMachine` when `M115` ran at boot.
+- `test/ui/workbench-ui.test.mjs`: Added regression tests for boot-time Marlin `M115`, post-`G92` Marlin `M115`, `MockMarlin`, and zero/negative bounds.
+- Bumped Core UI version to `UI 2026.12.18-3` via `npm run ui:version`.
+- Deferred firmware follow-up: in the next firmware build, update `parseMachineProfile()` in `src/main.cpp` to strip any active `G92` workspace offset when `M115` runs after `G92`.
+
 ## 2026-12-18 - Yellow Recovery Tab, Persistent Restart Archive & Logical Prepare Order
 
 - `www/preview.html`, `www/preview.css`, `www/preview.js`, `www/lib/workbench-controller.js`:

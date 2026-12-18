@@ -1,4 +1,10 @@
 # Handoff
+## 2026-12-18 - Fix Boot-Time M115 Machine-Bed Bounds Shift & Recovery Marker Overlap
+
+- `www/lib/workbench-ui.js`, `www/preview.js`, `www/machine-bar.js`, `test/ui/workbench-ui.test.mjs`, `www/index.html`, `www/files.html`, `www/preview.html`:
+  - Prevented `loadMachineLimits()` from double-shifting boot-time Marlin `M115` bounds by `workZeroMachine` (which caused the homed toolhead at `(0, 0)` to render outside the drawn bed), fixed matching Go-to-XYZ `workAreaBounds()` logic in `machine-bar.js`, separated overlapping `INTERRUPTED` / `RESUME AT SAFE Z` labels, and bumped to `UI 2026.12.18-3`.
+- Deferred firmware note: update `parseMachineProfile()` in `src/main.cpp` to strip active `G92` workspace offset if `M115` runs after `G92` in the next firmware build.
+
 ## 2026-12-18 - Yellow Recovery Tab, Persistent Restart Archive & Logical Prepare Order
 
 - `www/preview.html`, `www/preview.css`, `www/preview.js`, `www/lib/workbench-controller.js`, `www/index.html`, `www/files.html`:

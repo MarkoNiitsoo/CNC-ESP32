@@ -10,9 +10,11 @@ import {
   createCanvasProjection,
   createWorkspaceProjection,
   createWorkbenchState,
+  isAxisShiftedByWorkZero,
   layoutModeForWidth,
   interpolateMotionSegment,
   motionDurationMs,
+  normalizeMachineBounds,
   orthographicPoint,
   projectedVolumeBounds,
   reduceWorkbenchState,
@@ -351,5 +353,37 @@ describe('canvas workbench control policy', () => {
       actionPolicy('m5'),
     ]);
     expect(metadata).not.toMatch(/G28|G92|homing|restore/i);
+  });
+
+  it('normalizes M115 machine bounds without double-shifting boot-time coordinates', () => {
+    const workZero = { x: 79.212, y: 79.207, z: 61.722 };
+
+    // Boot-time Marlin M115 (before G92): already native machine coordinates 0..1625 / 0..5800 / 0..70
+    const bootFull = { xMin: 0, xMax: 1625, yMin: 0, yMax: 5800, zMin: 0, zMax: 70 };
+    expect(isAxisShiftedByWorkZero(bootFull.xMin, workZero.x)).toBe(false);
+    expect(normalizeMachineBounds(bootFull, workZero)).toEqual(bootFull);
+
+    // Post-G92 Marlin M115: logical coordinates shifted by -workZero
+    const postG92Full = {
+      xMin: -79.212, xMax: 1545.788,
+      yMin: -79.207, yMax: 5720.793,
+      zMin: -61.722, zMax: 8.278,
+    };
+    expect(isAxisShiftedByWorkZero(postG92Full.xMin, workZero.x)).toBe(true);
+    const restored = normalizeMachineBounds(postG92Full, workZero);
+    expect(restored.xMin).toBeCloseTo(0, 3);
+    expect(restored.xMax).toBeCloseTo(1625, 3);
+    expect(restored.yMin).toBeCloseTo(0, 3);
+    expect(restored.yMax).toBeCloseTo(5800, 3);
+    expect(restored.zMin).toBeCloseTo(0, 3);
+    expect(restored.zMax).toBeCloseTo(70, 3);
+
+    // MockMarlin: alreadyMachineCoords=true never shifts even if xMin === -workZero.x
+    expect(normalizeMachineBounds(postG92Full, workZero, { alreadyMachineCoords: true })).toEqual(postG92Full);
+
+    // Zero/missing workZero leaves bounds unchanged, including genuinely negative xMin
+    const negFull = { xMin: -10, xMax: 1000, yMin: 0, yMax: 1000, zMin: 0, zMax: 70 };
+    expect(normalizeMachineBounds(negFull, { x: 0, y: 0, z: 0 })).toEqual(negFull);
+    expect(normalizeMachineBounds(negFull, null)).toEqual(negFull);
   });
 });

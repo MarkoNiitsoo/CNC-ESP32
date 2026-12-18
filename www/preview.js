@@ -2700,24 +2700,28 @@ async function loadMachineLimits() {
     const info = await res.json();
     const full = info?.full;
     if (!info?.available || !full || !['xMin', 'xMax', 'yMin', 'yMax', 'zMin', 'zMax'].every((key) => Number.isFinite(Number(full[key])))) return;
+    const ui = workbenchUiModule || await workbenchUiPromise.catch(() => null);
     const fullAlreadyMachineCoords = info?.machineType === 'DEV-MOCK' || /MockMarlin/i.test(String(info?.firmwareName || ''));
-    const zero = (!fullAlreadyMachineCoords && currentMachineFrame?.workZeroValid === true)
-      ? currentMachineFrame?.workZeroMachine
-      : null;
-    const xShift = Number.isFinite(Number(zero?.x)) ? Number(zero.x) : 0;
-    const yShift = Number.isFinite(Number(zero?.y)) ? Number(zero.y) : 0;
-    const zShift = Number.isFinite(Number(zero?.z)) ? Number(zero.z) : 0;
+    const zero = currentMachineFrame?.workZeroValid === true ? currentMachineFrame?.workZeroMachine : null;
+    const normalized = ui?.normalizeMachineBounds?.(full, zero, { alreadyMachineCoords: fullAlreadyMachineCoords }) || {
+      xMin: Number(full.xMin),
+      xMax: Number(full.xMax),
+      yMin: Number(full.yMin),
+      yMax: Number(full.yMax),
+      zMin: Number(full.zMin),
+      zMax: Number(full.zMax),
+    };
     const mZMin = Number.isFinite(Number(currentMachineFrame?.safeZ?.machineMin))
       ? Number(currentMachineFrame.safeZ.machineMin)
-      : Number(full.zMin) + zShift;
+      : normalized.zMin;
     const mZMax = Number.isFinite(Number(currentMachineFrame?.safeZ?.machineMax))
       ? Number(currentMachineFrame.safeZ.machineMax)
-      : Number(full.zMax) + zShift;
+      : normalized.zMax;
     MACHINE = {
-      xMin: Number(full.xMin) + xShift,
-      xMax: Number(full.xMax) + xShift,
-      yMin: Number(full.yMin) + yShift,
-      yMax: Number(full.yMax) + yShift,
+      xMin: normalized.xMin,
+      xMax: normalized.xMax,
+      yMin: normalized.yMin,
+      yMax: normalized.yMax,
     };
     RECOVERY_LIMITS = { ...MACHINE, zMin: Math.max(0, mZMin), zMax: mZMax };
     TOOLLESS_LIMITS = { ...MACHINE, zMin: mZMin, zMax: mZMax };
@@ -6754,7 +6758,7 @@ function draw() {
       ctx.stroke();
       ctx.restore();
     }
-    const drawRecoveryMarker = (point, color, label) => {
+    const drawRecoveryMarker = (point, color, label, labelOffsetY = -8) => {
       if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return;
       const marker = jobProject(point);
       const x = marker.x;
@@ -6769,11 +6773,20 @@ function draw() {
       ctx.stroke();
       ctx.fillStyle = color;
       ctx.font = '700 11px system-ui, sans-serif';
-      ctx.fillText(label, x + 10, y - 8);
+      ctx.fillText(label, x + 10, y + labelOffsetY);
       ctx.restore();
     };
-    drawRecoveryMarker(visual.interruptionMarker, '#ff5f69', 'INTERRUPTED');
-    drawRecoveryMarker(visual.resumeMarker, '#62b0ff', 'RESUME AT SAFE Z');
+    const markersClose = Number.isFinite(visual.interruptionMarker?.x)
+      && Number.isFinite(visual.interruptionMarker?.y)
+      && Number.isFinite(visual.resumeMarker?.x)
+      && Number.isFinite(visual.resumeMarker?.y)
+      && (() => {
+        const a = jobProject(visual.interruptionMarker);
+        const b = jobProject(visual.resumeMarker);
+        return Math.hypot(a.x - b.x, a.y - b.y) < 18;
+      })();
+    drawRecoveryMarker(visual.interruptionMarker, '#ff5f69', 'INTERRUPTED', markersClose ? 12 : -8);
+    drawRecoveryMarker(visual.resumeMarker, '#62b0ff', 'RESUME AT SAFE Z', -8);
     const jobLabelEl = document.querySelector('.canvas-job-label');
     const jobLabelBottom = jobLabelEl ? Math.ceil(jobLabelEl.getBoundingClientRect().bottom - rect.top) : 0;
     const recoveryBadgeY = Math.max(12, jobLabelBottom + 8);
@@ -7282,8 +7295,8 @@ async function generateRunFile(options = {}) {
 
 async function loadPreview() {
   await motionSettingsPromise;
-  await loadMachineLimits();
   currentMachineFrame = window.LowRiderMachineBar?.machineFrame?.() || currentMachineFrame;
+  await loadMachineLimits();
   applySafeZInputLimits();
   if (!filePath) {
     redirectToFiles();

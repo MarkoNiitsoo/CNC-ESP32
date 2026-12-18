@@ -258,6 +258,31 @@ export function workCoordinateAtMachine(machineValue, workZeroValue = 0) {
   return machine - (Number.isFinite(zero) ? zero : 0);
 }
 
+export function isAxisShiftedByWorkZero(axisMin, workZeroValue) {
+  const min = Number(axisMin);
+  const zero = Number(workZeroValue);
+  if (!Number.isFinite(min) || !Number.isFinite(zero) || Math.abs(zero) <= 0.05) return false;
+  return Math.abs(min) > 0.5 && Math.abs(min + zero) <= 0.5;
+}
+
+export function normalizeMachineBounds(full, workZero = null, options = {}) {
+  if (!full || !['xMin', 'xMax', 'yMin', 'yMax', 'zMin', 'zMax'].every((k) => Number.isFinite(Number(full[k])))) {
+    return null;
+  }
+  const alreadyMachine = options.alreadyMachineCoords === true;
+  const xShift = !alreadyMachine && isAxisShiftedByWorkZero(full.xMin, workZero?.x) ? Number(workZero.x) : 0;
+  const yShift = !alreadyMachine && isAxisShiftedByWorkZero(full.yMin, workZero?.y) ? Number(workZero.y) : 0;
+  const zShift = !alreadyMachine && isAxisShiftedByWorkZero(full.zMin, workZero?.z) ? Number(workZero.z) : 0;
+  return {
+    xMin: Number(full.xMin) + xShift,
+    xMax: Number(full.xMax) + xShift,
+    yMin: Number(full.yMin) + yShift,
+    yMax: Number(full.yMax) + yShift,
+    zMin: Number(full.zMin) + zShift,
+    zMax: Number(full.zMax) + zShift,
+  };
+}
+
 export function createWorkbenchState(width = 0) {
   return {
     layoutMode: layoutModeForWidth(width),
