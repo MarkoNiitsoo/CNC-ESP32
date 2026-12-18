@@ -253,6 +253,9 @@ let workbenchUiModule = null;
 let workbenchController = null;
 let liveToolPosition = null;
 let currentMachineFrame = null;
+let workbenchOverlayPlugin = null;
+let workbenchOverlayPluginScript = '';
+let workbenchOverlayPluginLoading = false;
 let animatedToolPosition = null;
 let jogGotoAnimatedPosition = null;
 let jogGotoAnimationFrame = 0;
@@ -1034,6 +1037,10 @@ function canvasToolPosition() {
   const active = ['RUNNING', 'PAUSING', 'PAUSED_INTACT', 'PAUSED', 'RESUMING', 'STOPPING'].includes(state);
   const statusPosition = jobRunStatus?.position || jobRunStatus?.lastKnownPosition;
   if (active && animatedToolPosition) return animatedToolPosition;
+  if (!active && workbenchOverlayPlugin?.isOpen?.()) {
+    const simSample = workbenchOverlayPlugin.getToolPosition?.();
+    if (simSample) return { ...simSample, source: 'SIM' };
+  }
   if (!active && jogGotoAnimatedPosition) return jogGotoAnimatedPosition;
   if (active && Number.isFinite(statusPosition?.x) && Number.isFinite(statusPosition?.y)) {
     return { ...statusPosition, source: 'STATUS' };
@@ -6693,6 +6700,20 @@ function draw() {
     }
     strokeBounds(ctx, { ...MACHINE, zMin: 0, zMax: 0 }, project, colors.accent);
   }
+  if (workbenchOverlayPlugin?.isOpen?.()) {
+    workbenchOverlayPlugin.drawOverlay?.({
+      ctx,
+      projection,
+      jobProject,
+      width: w,
+      height: h,
+      ratio,
+      view,
+      panX: workbenchView.panX,
+      panY: workbenchView.panY,
+      workZero,
+    });
+  }
   const drawPlan = currentDisplayPlan();
   if (layers.bounds) {
     // Bounds follow the ONE displayed geometry.
@@ -8182,3 +8203,58 @@ wcAreasListEl?.addEventListener('click', async (event) => {
 window.CncTelemetry?.subscribe('machine', renderWorkCoordinatesPanel);
 window.CncTelemetry?.subscribe('controller', renderWorkCoordinatesPanel);
 refreshWorkAreasList();
+
+async function syncWorkbenchSlots() {
+  const mods = window.CncModules?.getState?.()?.modules || [];
+  const slotMod = mods.find((m) => m?.workbenchSlot?.slot && (m.workbenchSlot.script || m.entry));
+  if (!slotMod) {
+    workbenchOverlayPlugin?.unmount?.();
+    workbenchOverlayPlugin = null;
+    workbenchOverlayPluginScript = '';
+    document.body.classList.remove('has-bottom-edge-slot');
+    return;
+  }
+  const rawScript = slotMod.workbenchSlot.script || slotMod.entry;
+  if (rawScript === workbenchOverlayPluginScript && workbenchOverlayPlugin) {
+    workbenchOverlayPlugin.syncLockState?.();
+    return;
+  }
+  if (workbenchOverlayPluginLoading) return;
+  workbenchOverlayPluginLoading = true;
+  try {
+    const versionSuffix = new URL(import.meta.url).search || '';
+    const importUrl = versionSuffix && !rawScript.includes('?') ? `${rawScript}${versionSuffix}` : rawScript;
+    const mod = await import(/* @vite-ignore */ importUrl);
+    if (typeof mod?.mountWorkbenchSlot === 'function') {
+      workbenchOverlayPlugin?.unmount?.();
+      workbenchOverlayPlugin = mod.mountWorkbenchSlot({
+        host: document.querySelector('#canvas-toolbar') || document.body,
+        moduleId: slotMod.id,
+        slot: slotMod.workbenchSlot.slot,
+        isUnlocked: () => (window.CncModules ? window.CncModules.isUnlocked(slotMod.id) : false),
+        openLicenseDialog: () => window.CncModules?.openLicenseDialog?.(slotMod.id),
+        getSegments: () => {
+          const plan = currentDisplayPlan();
+          return (plan.mode === 'placement-preview' ? transformedPreview?.segments : null) || parsed?.segments || [];
+        },
+        getBounds: () => {
+          const plan = currentDisplayPlan();
+          return (plan.mode === 'placement-preview' ? transformedPreview?.bounds : null) || parsed?.bounds || null;
+        },
+        getJobState: () => jobState,
+        requestDraw: () => draw(),
+        setTabVisible: (visible) => document.body.classList.toggle('has-bottom-edge-slot', Boolean(visible)),
+      });
+      workbenchOverlayPluginScript = rawScript;
+    }
+  } catch (err) {
+    console.warn('Workbench slot load failed:', err);
+  } finally {
+    workbenchOverlayPluginLoading = false;
+  }
+}
+
+void syncWorkbenchSlots();
+window.addEventListener('cnc-modules-changed', () => {
+  void syncWorkbenchSlots();
+});

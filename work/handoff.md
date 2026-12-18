@@ -1,4 +1,10 @@
 # Handoff
+## 2026-12-18 - Generic Bottom Right-Edge Workbench Slot & Pro Cut-Simulator Tab
+
+- `www/preview.css`, `www/preview.js`, `www/index.html`, `www/files.html`, `www/preview.html`:
+  - Added generic `workbenchSlot` plugin loader and `.edge-handle-slot` bottom right-edge tab rail support (`UI 2026.12.18-4`).
+- `esp32cnc-pro`: Added `pro_www/modules/cut-simulator/workbench-sim.js` and pointed `cut-simulator` in `pro_www/modules/registry.json` and `module.json` to it so Pro users get the `Sim` tab at the bottom of the right-edge rail (`Geometry`, `Prepare`, `Jog`, `View`, `Sim`).
+
 ## 2026-12-18 - Fix Boot-Time M115 Machine-Bed Bounds Shift & Recovery Marker Overlap
 
 - `www/lib/workbench-ui.js`, `www/preview.js`, `www/machine-bar.js`, `test/ui/workbench-ui.test.mjs`, `www/index.html`, `www/files.html`, `www/preview.html`:

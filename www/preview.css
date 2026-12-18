@@ -1248,7 +1248,7 @@ button.workbench-chip.active {
   border-top: 1px solid rgba(159, 177, 191, 0.16);
 }
 
-/* Unified Right-Edge 4-Tab Rail (bottom-up: View, Jog, Prepare, Geometry) */
+/* Right-Edge Tab Rail (bottom-up: optional slot, View, Jog, Prepare, Geometry) */
 .edge-handle,
 .canvas-tools-toggle {
   position: fixed;
@@ -1268,6 +1268,10 @@ button.workbench-chip.active {
   font-weight: 800;
   display: grid;
   place-items: center;
+}
+
+.edge-handle[hidden] {
+  display: none;
 }
 
 .edge-handle.is-active,
@@ -1303,6 +1307,30 @@ body.workbench-page .machine-jog-dock-panel {
 
 .edge-handle-left {
   bottom: calc(286px + env(safe-area-inset-bottom));
+}
+
+.edge-handle-slot {
+  bottom: calc(70px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page.has-bottom-edge-slot .edge-handle-view {
+  bottom: calc(142px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page.has-bottom-edge-slot .workbench-drawer-view {
+  bottom: calc(142px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page.has-bottom-edge-slot .machine-jog-handle {
+  bottom: 144px;
+}
+
+body.workbench-page.has-bottom-edge-slot .edge-handle-right {
+  bottom: calc(286px + env(safe-area-inset-bottom));
+}
+
+body.workbench-page.has-bottom-edge-slot .edge-handle-left {
+  bottom: calc(358px + env(safe-area-inset-bottom));
 }
 
 .canvas-toolbar {

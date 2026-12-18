@@ -1,4 +1,11 @@
 # Progress
+## 2026-12-18 - Generic Bottom Right-Edge Workbench Slot & Pro Cut-Simulator Tab
+
+- `www/preview.css`: Added `.edge-handle-slot` and `body.workbench-page.has-bottom-edge-slot` offsets so an optional overlay plugin tab sits at the very bottom of the right-edge tab rail (below `View`), while Core's 4-tab layout stays unchanged when no slot plugin is present.
+- `www/preview.js`: Added generic `syncWorkbenchSlots()` loader (`window.CncModules` `workbenchSlot` contract) plus `workbenchOverlayPlugin.getToolPosition()` / `drawOverlay()` hooks in `canvasToolPosition()` and `draw()`.
+- Companion `esp32cnc-pro`: Added `pro_www/modules/cut-simulator/workbench-sim.js` (restoring the `Sim` tab, playback/scrubber bar, and 2D/3D WebGL virtual stock carving) and updated `pro_www/modules/registry.json` + `pro_www/modules/cut-simulator/module.json`.
+- Bumped Core UI version to `UI 2026.12.18-4` via `npm run ui:version`.
+
 ## 2026-12-18 - Fix Boot-Time M115 Machine-Bed Bounds Shift & Recovery Marker Overlap
 
 - `www/lib/workbench-ui.js`: Added `isAxisShiftedByWorkZero()` and `normalizeMachineBounds()` so boot-time Marlin `M115` bounds (already in native machine coordinates `0..max`) are not double-shifted by `workZeroMachine`, while post-`G92` logical `M115` bounds (`xMin ≈ -workZero.x`) still restore cleanly to machine coordinates.
