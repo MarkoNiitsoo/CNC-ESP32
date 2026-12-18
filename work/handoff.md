@@ -1,4 +1,9 @@
 # Handoff
+## 2026-12-18 - Eliminate Jog Safe-Z Download Lag & Fix Mobile Jog/Topbar Overlap
+
+- `www/machine-bar.js`, `www/preview.js`, `www/style.css`, `www/index.html`, `www/files.html`, `www/preview.html`:
+  - Skipped redundant `GET /api/download` Safe-Z fetches on normal jogs (15 s cache when `safeJog` is enabled), fixed `LowRiderMachineBar.liveState()` lookup, fixed mobile jog-settings popover / `Smooth` button / `#mb-stop` coordinate overlap, and bumped to `UI 2026.12.18-1`.
+
 ## 2026-12-17 - Fix Bit Catalog SD Path, Pro-Page CSS & Module Nav Active State
 
 - `www/machine-bar.js`: `activeNavId(pages)` now matches dynamic module `page.href` paths so `Bits`, `Scripts`, and `Designer` highlight correctly in `.bottom-nav`.

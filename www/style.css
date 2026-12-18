@@ -194,6 +194,15 @@ body:not(.workbench-page) .machine-bar {
   white-space: nowrap;
 }
 
+.machine-bar:has(#mb-stop:not([hidden])) #mb-xyz {
+  font-size: clamp(0.92rem, 3.85vw, 1.4rem);
+  padding-right: 80px;
+}
+
+.machine-bar:has(#mb-pause:not([hidden])) #mb-xyz {
+  padding-left: 80px;
+}
+
 .machine-actions {
   position: absolute;
   inset: 6px 8px;
@@ -208,8 +217,8 @@ body:not(.workbench-page) .machine-bar {
 .machine-actions button {
   pointer-events: auto;
   min-height: 46px;
-  min-width: 92px;
-  padding: 8px 14px;
+  min-width: 78px;
+  padding: 6px 10px;
   white-space: nowrap;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
@@ -867,6 +876,12 @@ body.operator-read-only .machine-operator-panel * {
   cursor: pointer;
 }
 
+.machine-jog-mode-btn {
+  flex: 1.55 0 auto;
+  padding: 4px 7px;
+  font-size: 0.78rem;
+}
+
 .machine-jog-mode-btn.is-active,
 .machine-jog-step-btn.is-active {
   background: color-mix(in srgb, var(--cnc-accent) 78%, transparent);
@@ -934,17 +949,19 @@ body.operator-read-only .machine-operator-panel * {
 
 .machine-jog-dock-settings {
   position: absolute;
-  right: 6px;
-  bottom: calc(100% + 8px);
+  right: 8px;
+  top: 60px;
+  bottom: auto;
+  z-index: 12;
   width: min(76vw, 240px);
-  max-height: min(58vh, 390px);
+  max-height: calc(100% - 68px);
   overflow-y: auto;
   display: grid;
   gap: 6px;
   padding: 8px;
   border: 1px solid rgba(159, 177, 191, 0.18);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--cnc-panel-strong) 82%, transparent);
+  background: color-mix(in srgb, var(--cnc-panel-strong) 94%, transparent);
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.18);
 }
 

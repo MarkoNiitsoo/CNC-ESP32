@@ -1,4 +1,11 @@
 # Progress
+## 2026-12-18 - Eliminate Jog Safe-Z Download Lag & Fix Mobile Jog/Topbar Overlap
+
+- `www/machine-bar.js`: Added a 15 s cache to `refreshProjectSafeZ()` and skipped calling it on `stepJog` / `gotoJogCoordinates` / `startJog` when `safeJog` is disabled, eliminating the blocking `GET /api/download` round-trip before every jog step.
+- `www/preview.js`: Fixed `window.CncMachineBar?.getState` -> `window.LowRiderMachineBar?.liveState` in `startJogToolAnimation()`.
+- `www/style.css`: Opened `.machine-jog-dock-settings` inside the jog dock below the gear button (`top: 60px`) instead of climbing over `.machine-bar`, gave `.machine-jog-mode-btn` (`Smooth`) breathing room from `0.01`, and added `:has(#mb-stop:not([hidden]))` / `:has(#mb-pause:not([hidden]))` padding so `Stop`/`Pause` no longer cover `Z`/`X` coordinates on narrow phones.
+- Bumped Core UI version to `UI 2026.12.18-1` via `npm run ui:version`.
+
 ## 2026-12-17 - Fix Bit Catalog SD Path, Pro-Page CSS & Module Nav Active State
 
 - `www/machine-bar.js`: Updated `activeNavId(pages)` in `renderUnifiedNav()` so dynamic module pages (`/bits.html`, `/scripts.html`, `/modules/cam-designer/cam.html`, etc.) highlight their own bottom-nav tab instead of defaulting to `Files`.

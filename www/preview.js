@@ -7688,7 +7688,7 @@ function startJogToolAnimation(from, to, xyFeedMax, zFeedMax, minDurationMs = 80
       jogGotoAnimationFrame = requestAnimationFrame(step);
     } else {
       jogGotoAnimationFrame = 0;
-      const stillJogging = window.CncMachineBar?.getState?.()?.jog?.state === 'JOGGING';
+      const stillJogging = window.LowRiderMachineBar?.liveState?.()?.jog?.state === 'JOGGING';
       jogGotoAnimatedPosition = stillJogging
         ? { x: to.x, y: to.y, z: Number(to.z) || 0, source: 'JOG_GOTO' }
         : null;

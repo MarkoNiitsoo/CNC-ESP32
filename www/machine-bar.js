@@ -556,7 +556,7 @@
         } catch (err) {
           // Ignore storage quota errors.
         }
-        refreshProjectSafeZ().catch(() => {});
+        refreshProjectSafeZ({ force: true }).catch(() => {});
         window.dispatchEvent(new CustomEvent('cnc-selected-job-changed', {
           detail: { gcodePath: nextGcodePath, jobPath: resolvedJobPath },
         }));
@@ -574,7 +574,7 @@
       } catch (err) {
         // Ignore storage errors.
       }
-      refreshProjectSafeZ().catch(() => {});
+      refreshProjectSafeZ({ force: true }).catch(() => {});
       window.dispatchEvent(new CustomEvent('cnc-selected-job-changed', { detail: null }));
     }
   }
@@ -767,7 +767,7 @@
     return allValid;
   }
 
-  async function refreshProjectSafeZ() {
+  async function refreshProjectSafeZ({ force = false } = {}) {
     const module = await jobSafeZModulePromise;
     let current = null;
     try {
@@ -780,6 +780,13 @@
       syncSafeZControl();
       return;
     }
+    if (!force &&
+        STATE.projectSafeZ?.active &&
+        STATE.projectSafeZ.jobPath === current.jobPath &&
+        STATE.projectSafeZ.projectSafeZ?.resolved &&
+        (Date.now() - Number(STATE.projectSafeZ.fetchedAtMs || 0)) < 15000) {
+      return;
+    }
     try {
       const res = await fetch(`/api/download?path=${encodeURIComponent(current.jobPath)}`);
       if (!res.ok) throw new Error('Current project metadata is not available.');
@@ -788,6 +795,7 @@
         active: true,
         jobPath: current.jobPath,
         projectSafeZ: module.migrateProjectSafeZ(job),
+        fetchedAtMs: Date.now(),
       };
     } catch (err) {
       STATE.projectSafeZ = {
@@ -1257,7 +1265,7 @@
       throw new Error('No active work zero. Set one or restore a saved zero from Prepare first.');
     }
     if (!confirmUnknown('moving to work zero')) return;
-    await refreshProjectSafeZ();
+    await refreshProjectSafeZ({ force: true });
     const safeMove = Boolean(el('mb-goto-safe')?.checked);
     const bounds = safeZBounds();
     const safeZ = STATE.projectSafeZ.active
@@ -1754,7 +1762,7 @@
     renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
-      await refreshProjectSafeZ();
+      if (safeJog) await refreshProjectSafeZ();
       const settings = jogSettings(safeJog);
       await apiPost('/api/jog/step', { dx, dy, dz, ...settings });
       const parts = [];
@@ -1784,7 +1792,7 @@
     renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
-      await refreshProjectSafeZ();
+      if (safeJog) await refreshProjectSafeZ();
       Object.assign(payload, jogSettings(safeJog));
       await apiPost('/api/jog/goto', payload);
       setMessage(`Moved to ${parts.join(' ')} mm.`);
@@ -1801,7 +1809,7 @@
     renderJogReadouts();
     try {
       await invalidatePausedResumeBeforeManualMotion();
-      await refreshProjectSafeZ();
+      if (safeJog) await refreshProjectSafeZ();
       if (sessionId !== jogSessionId) return;
       const settings = jogSettings(safeJog);
       const baseline = socketSliceToken('jog');
@@ -3148,9 +3156,9 @@
       syncSafeZControl();
     });
     addEventListener('storage', (event) => {
-      if (event.key === 'lowrider.currentJob') refreshProjectSafeZ().catch(() => {});
+      if (event.key === 'lowrider.currentJob') refreshProjectSafeZ({ force: true }).catch(() => {});
     });
-    refreshProjectSafeZ().catch(() => {});
+    refreshProjectSafeZ({ force: true }).catch(() => {});
 
     window.CncTelemetry?.subscribe('system', (data) => {
       if (data) {
